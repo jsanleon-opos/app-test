@@ -16,6 +16,8 @@ import {
   auditarExamenDesdeTexto,
   AuditoriaExamenImportado,
   esArchivoCopiaSeguridadIntegral,
+  validarOpcionesIncompletasExamen,
+  limpiarEtiquetasCitasResiduales,
 } from '../utils/jsonExamHelper';
 import {
   descargarBlobConObjectURL,
@@ -33,6 +35,7 @@ import {
   ETIQUETA_CATALOGACION_TEST_OFICIAL,
   obtenerLeyesNormalizadasDeExamen,
   obtenerNormaEfectivaDePregunta,
+  resolverNormaYLeyesDePregunta,
 } from '../utils/tematicaClassifier';
 
 interface OfficialJsonImporterProps {
@@ -343,6 +346,35 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     });
   };
 
+  // Editar el texto de una opción incompleta o truncada directamente en el modal de importación
+  const editarTextoOpcionEnImportacion = (
+    preguntaIdx: number,
+    opcionId: 'A' | 'B' | 'C' | 'D',
+    nuevoTexto: string
+  ) => {
+    setModalImportacion((prev) => {
+      if (!prev) return null;
+      const nuevasPreguntas = prev.auditoria.examen.preguntas.map((p, idx) => {
+        if (idx !== preguntaIdx) return p;
+        return {
+          ...p,
+          opciones: p.opciones.map((o) => (o.id === opcionId ? { ...o, texto: nuevoTexto } : o)),
+        };
+      });
+      return {
+        ...prev,
+        auditoria: {
+          ...prev.auditoria,
+          alertasOpcionesIncompletas: validarOpcionesIncompletasExamen(nuevasPreguntas),
+          examen: {
+            ...prev.auditoria.examen,
+            preguntas: nuevasPreguntas,
+          },
+        },
+      };
+    });
+  };
+
   const handleAplicarPlantillaRapidaEnImportacion = () => {
     if (!modalImportacion || !plantillaRapidaImportacion.trim()) return;
     const { preguntasActualizadas, totalAplicadas } = aplicarClavesTextoAPreguntas(
@@ -540,25 +572,42 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     };
 
     const preguntasEnriquecidas = examenBase.preguntas.map((p) => {
-      const normaActual = p.justificacionLegal?.norma;
-      const tieneLeyesPropias =
-        p.leyesRelacionadas && p.leyesRelacionadas.some((l) => !esNormaGenerica(l) && !esCatalogacionPruebaOficial(l));
-      const nuevaNorma =
-        normaActual && !esNormaGenerica(normaActual) && !esCatalogacionPruebaOficial(normaActual)
-          ? normaActual
-          : leyesParaPreguntas.length === 1
-          ? leyesParaPreguntas[0]
-          : obtenerNormaEfectivaDePregunta(p, examenBase);
-      return {
+      const opcionesLimpias = p.opciones.map((o) => ({
+        ...o,
+        texto: limpiarEtiquetasCitasResiduales(o.texto),
+        explicacion: o.explicacion ? limpiarEtiquetasCitasResiduales(o.explicacion) : o.explicacion,
+      }));
+      const pLimpia: PreguntaExamen = {
         ...p,
-        leyesRelacionadas: tieneLeyesPropias
-          ? p.leyesRelacionadas
-          : leyesParaPreguntas.length > 0
+        enunciado: limpiarEtiquetasCitasResiduales(p.enunciado),
+        opciones: opcionesLimpias,
+      };
+      const resolucionNorma = resolverNormaYLeyesDePregunta(pLimpia, tituloFinal, leyesParaPreguntas);
+      const nuevaNorma = !esNormaGenerica(resolucionNorma.norma)
+        ? resolucionNorma.norma
+        : obtenerNormaEfectivaDePregunta(pLimpia, examenBase);
+      const leyesPreguntaFinales =
+        resolucionNorma.leyesRelacionadas.length > 0
+          ? resolucionNorma.leyesRelacionadas
+          : !esNormaGenerica(nuevaNorma)
+          ? [nuevaNorma]
+          : leyesParaPreguntas.length === 1
           ? leyesParaPreguntas
-          : [nuevaNorma],
+          : undefined;
+      return {
+        ...pLimpia,
+        leyesRelacionadas: leyesPreguntaFinales,
         justificacionLegal: {
           ...(p.justificacionLegal || { articulo: 'Precepto aplicable', fundamento: '' }),
           norma: nuevaNorma,
+          codigoBOE:
+            resolucionNorma.codigoBOE !== 'BOE-A'
+              ? resolucionNorma.codigoBOE
+              : p.justificacionLegal?.codigoBOE || 'BOE-A',
+          urlBOE:
+            resolucionNorma.urlBOE !== 'https://www.boe.es'
+              ? resolucionNorma.urlBOE
+              : p.justificacionLegal?.urlBOE || 'https://www.boe.es',
         },
       };
     });
@@ -2345,6 +2394,100 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                     </span>
                   </div>
                 </div>
+
+                {/* Aviso automático de preguntas duplicadas descartadas */}
+                {modalImportacion.auditoria.duplicadosEliminadosCount > 0 && (
+                  <div className="bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 rounded-xl p-3 flex items-start gap-2.5 text-xs text-sky-900 dark:text-sky-200">
+                    <i className="fa-solid fa-clone text-sky-600 dark:text-sky-400 mt-0.5 shrink-0"></i>
+                    <div>
+                      <span className="font-bold">Prevención de duplicados aplicada:</span>{' '}
+                      Se detectaron y descartaron automáticamente{' '}
+                      <span className="font-black">
+                        {modalImportacion.auditoria.duplicadosEliminadosCount}{' '}
+                        {modalImportacion.auditoria.duplicadosEliminadosCount === 1
+                          ? 'pregunta repetida'
+                          : 'preguntas repetidas'}
+                      </span>{' '}
+                      con idéntico enunciado normalizado dentro de este examen.
+                    </div>
+                  </div>
+                )}
+
+                {/* Validación previa: Aviso de opciones vacías, muy cortas (<2 chars) o truncadas */}
+                {(() => {
+                  const alertasOpciones = validarOpcionesIncompletasExamen(
+                    modalImportacion.auditoria.examen.preguntas
+                  );
+                  if (alertasOpciones.length === 0) return null;
+                  const preguntasAfectadas = Array.from(
+                    new Set(
+                      alertasOpciones.map((a) =>
+                        a.esReserva ? `Reserva ${a.numeroReserva || a.preguntaId}` : `#${a.preguntaId}`
+                      )
+                    )
+                  );
+                  return (
+                    <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 rounded-xl p-3.5 space-y-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <i className="fa-solid fa-triangle-exclamation text-amber-600 dark:text-amber-400 text-sm mt-0.5 shrink-0"></i>
+                        <div className="space-y-0.5 text-xs">
+                          <div className="font-black text-amber-900 dark:text-amber-200">
+                            Aviso de validación: {alertasOpciones.length}{' '}
+                            {alertasOpciones.length === 1 ? 'opción incompleta o truncada' : 'opciones incompletas o truncadas'} detectadas
+                          </div>
+                          <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                            Revisa y completa el texto antes de guardar en las preguntas:{' '}
+                            <span className="font-mono font-bold">{preguntasAfectadas.join(', ')}</span>.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                        {alertasOpciones.map((alerta) => {
+                          const etiquetaP = alerta.esReserva
+                            ? `Reserva ${alerta.numeroReserva || alerta.preguntaId}`
+                            : `Pregunta #${alerta.preguntaId}`;
+                          const opcionActual =
+                            modalImportacion.auditoria.examen.preguntas[alerta.preguntaIndex]?.opciones.find(
+                              (o) => o.id === alerta.opcionId
+                            )?.texto || '';
+                          return (
+                            <div
+                              key={`${alerta.preguntaIndex}-${alerta.opcionId}`}
+                              className="bg-white dark:bg-slate-800/90 border border-amber-200 dark:border-amber-800 rounded-lg p-2.5 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-black text-amber-900 dark:text-amber-200 font-mono">
+                                  {etiquetaP} · Opción {alerta.opcionId})
+                                </span>
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300">
+                                  {alerta.motivo === 'vacia'
+                                    ? 'Vacía'
+                                    : alerta.motivo === 'demasiado_corta'
+                                    ? '< 2 caracteres'
+                                    : 'Posiblemente truncada'}
+                                </span>
+                              </div>
+                              <input
+                                type="text"
+                                value={opcionActual}
+                                onChange={(e) =>
+                                  editarTextoOpcionEnImportacion(
+                                    alerta.preguntaIndex,
+                                    alerta.opcionId,
+                                    e.target.value
+                                  )
+                                }
+                                placeholder={`Escribe el texto completo de la opción ${alerta.opcionId})...`}
+                                className="w-full bg-amber-50/40 dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Visualización e Inyección Rápida de Plantilla en la Importación */}
                 <div className="space-y-2.5 bg-slate-50 dark:bg-slate-900/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">

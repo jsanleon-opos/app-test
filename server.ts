@@ -9,7 +9,18 @@ import { fileURLToPath } from 'url';
 import { generarBancoPreguntasBOE, calcularHuellaPregunta, generarCodigoInedita } from './src/constants/boeQuestionsBank';
 import { balancearYDistribuirOpciones } from './src/utils/examBalancing';
 import { analizarFondoDelCaso, generar20PreguntasAlineadasAlCaso } from './src/utils/caseAnalyzer';
-import { extraerPlantillaDeRespuestasCompleta, deducirCategoriaExamen } from './src/utils/jsonExamHelper';
+import {
+  extraerPlantillaDeRespuestasCompleta,
+  deducirCategoriaExamen,
+  limpiarEtiquetasCitasResiduales,
+  sanitizarPreguntaDeEtiquetas,
+  normalizarEnunciadoParaDuplicados,
+  eliminarPreguntasDuplicadasEnExamen,
+} from './src/utils/jsonExamHelper';
+import {
+  resolverNormaYLeyesDePregunta,
+  esNormaGenerica,
+} from './src/utils/tematicaClassifier';
 
 dotenv.config();
 
@@ -125,10 +136,13 @@ Número EXACTO de preguntas asociadas al supuesto: ${targetCount}.${bloqueAcotac
      * Materias Administrativas Generales: LPACAP (Ley 39/2015), LRJSP (Ley 40/2015), TREBEP, Contratos del Sector Público (LCSP), Gestión Financiera/Presupuestaria (LGP), Transparencia e Igualdad, ajustándose exclusivamente a las leyes seleccionadas.
        - En una misma sesión o supuesto, no pueden coexistir dos preguntas que versen sobre el mismo artículo legal concreto o sobre la misma función específica de una aplicación.
 
-3. CONSTRUCCIÓN DE PREGUNTAS Y DISTRACTORES HOMOGÉNEOS:
-   - Cada pregunta constará de 4 alternativas homogéneas en longitud, formato y credibilidad jurídica/técnica.
-   - Queda prohibido el distractor perezoso (opciones absurdas, chistes o respuestas visiblemente más cortas/largas).
-   - La posición de la respuesta correcta debe distribuirse de forma equilibrada y aleatoria real (aprox. 25% para cada letra: A, B, C, D), evitando sesgos recurrentes hacia una letra en particular.
+3. CONSTRUCCIÓN DE PREGUNTAS, OPCIONES COMBINADAS INAP Y LIMPIEZA ESTRICTA:
+   - Cada pregunta constará de 4 alternativas completas, íntegras (nunca truncadas ni vacías) y homogéneas en credibilidad jurídica/técnica.
+   - Queda prohibido el distractor perezoso y cualquier etiqueta residual de citación (como [cite: ...], [source: ...], [ref: ...]).
+   - OPCIONES COMBINADAS ESTILO INAP: Puedes incluir ocasionalmente (10-15% de las preguntas) opciones combinadas fieles a los exámenes oficiales del INAP, como "Todas las respuestas anteriores son correctas", "Ninguna de las respuestas anteriores es correcta" o "Las respuestas a) y b) son correctas", situándolas siempre de forma coherente (por ejemplo en la opción D) y garantizando que el texto completo de la opción no quede cortado.
+   - La posición de la respuesta correcta debe distribuirse de forma equilibrada y aleatoria real (aprox. 25% para cada letra: A, B, C, D) en las preguntas sin opciones combinadas.
+   - DUPLICADOS PROHIBIDOS: Verifica antes de emitir el JSON que NINGÚN par de preguntas del mismo examen comparte el mismo enunciado normalizado (ignorando mayúsculas, tildes y signos de puntuación).
+   - ETIQUETADO EXACTA DE LA NORMA: En cada pregunta, "justificacionLegal.norma" DEBE coincidir exactamente con la ley o Real Decreto real citado en "justificacionLegal.fundamento", sin arrastrar normas de otras preguntas.
 ${excluidasPrompt}
 REGLA DE ORO DE INTEGRACIÓN DE LAS LEYES SELECCIONADAS (OBLIGATORIA):
 El supuesto práctico y sus ${targetCount} preguntas DEBEN integrar y abarcar de forma equilibrada TODAS y CADA UNA de las leyes seleccionadas por el opositor (${leyesStr}) y NINGUNA OTRA LEY:
@@ -197,10 +211,13 @@ Nivel de exigencia: ${dificultad} (literalidad de plazos, competencias orgánica
      * Materias Administrativas Generales: LPACAP (Ley 39/2015), LRJSP (Ley 40/2015), TREBEP, Contratos del Sector Público (LCSP), Gestión Financiera/Presupuestaria (LGP), Transparencia e Igualdad, ajustándose exclusivamente a las leyes seleccionadas.
        - En una misma sesión o supuesto, no pueden coexistir dos preguntas que versen sobre el mismo artículo legal concreto o sobre la misma función específica de una aplicación.
 
-3. CONSTRUCCIÓN DE PREGUNTAS Y DISTRACTORES HOMOGÉNEOS:
-   - Cada pregunta constará de 4 alternativas homogéneas en longitud, formato y credibilidad jurídica/técnica.
-   - Queda prohibido el distractor perezoso (opciones absurdas, chistes o respuestas visiblemente más cortas/largas).
-   - La posición de la respuesta correcta debe distribuirse de forma equilibrada y aleatoria real (aprox. 25% para cada letra: A, B, C, D), evitando sesgos recurrentes hacia una letra en particular.
+3. CONSTRUCCIÓN DE PREGUNTAS, OPCIONES COMBINADAS INAP Y LIMPIEZA ESTRICTA:
+   - Cada pregunta constará de 4 alternativas completas, íntegras (nunca truncadas ni vacías) y homogéneas en credibilidad jurídica/técnica.
+   - Queda prohibido el distractor perezoso y cualquier etiqueta residual de citación (como [cite: ...], [source: ...], [ref: ...]).
+   - OPCIONES COMBINADAS ESTILO INAP: Puedes incluir ocasionalmente (10-15% de las preguntas) opciones combinadas fieles a los exámenes oficiales del INAP, como "Todas las respuestas anteriores son correctas", "Ninguna de las respuestas anteriores es correcta" o "Las respuestas a) y b) son correctas", situándolas siempre de forma coherente (por ejemplo en la opción D) y garantizando que el texto completo de la opción no quede cortado.
+   - La posición de la respuesta correcta debe distribuirse de forma equilibrada y aleatoria real (aprox. 25% para cada letra: A, B, C, D) en las preguntas sin opciones combinadas.
+   - DUPLICADOS PROHIBIDOS: Verifica antes de emitir el JSON que NINGÚN par de preguntas del mismo examen comparte el mismo enunciado normalizado (ignorando mayúsculas, tildes y signos de puntuación).
+   - ETIQUETADO EXACTO DE LA NORMA: En cada pregunta, "justificacionLegal.norma" DEBE coincidir exactamente con la ley o Real Decreto real citado en "justificacionLegal.fundamento", sin arrastrar normas de otras preguntas.
 ${excluidasPrompt}
 REGLAS DE ORO DEL TRIBUNAL (DISTRIBUCIÓN DE LEYES Y ANTI-SESGO ESTRICTO):
 1. REPARTO EQUILIBRADO Y EXCLUSIVO ENTRE LAS LEYES SELECCIONADAS: El test DEBE distribuir el total de ${targetCount} preguntas ÚNICA Y EXCLUSIVAMENTE entre las leyes indicadas en "${leyesStr}". Si el opositor ha marcado TREBEP, Reales Decretos (RD 364/1995 de Provisión o RD 365/1995 de Situaciones Administrativas) o Ley 3/2018 (LOPDGDD), es OBLIGATORIO incluir preguntas directas de esas leyes (situaciones, permisos, provisión de puestos, derechos de protección de datos, DPD, régimen sancionador). Queda terminantemente prohibido incluir preguntas de leyes ajenas o desmarcadas.
@@ -270,6 +287,12 @@ PAUTAS ESPECÍFICAS DE PREGUNTAS Y GENERACIÓN INÉDITA:
      * Si cae en día HÁBIL: El plazo FINALIZA EXACTAMENTE ese día a las 23:59:59 horas. PROHIBIDO aplicar prórrogas a días posteriores aunque sigan festivos.
      * Si cae en día INHÁBIL (sábado, domingo o festivo): Únicamente en este caso se prorroga al primer día hábil siguiente.
    - REGLA DE CALIDAD: La respuesta correcta debe coincidir matemáticamente con el dies ad quem final resultante y figurar entre las 4 opciones. La propiedad 'explicacion' de la opción correcta debe contener obligatoriamente el desglose de las 3 fases.
+7. LIMPIEZA, INTEGRIDAD Y ETIQUETADO DE NORMAS:
+   - Queda terminantemente prohibido incluir etiquetas residuales como [cite: ...] en ningún campo del JSON.
+   - Todas las opciones A, B, C y D deben ser frases completas (mínimo 2 caracteres, jamás truncadas).
+   - Mantén ocasionalmente (10-15%) opciones combinadas oficiales INAP ("Todas las respuestas anteriores son correctas", "Ninguna de las respuestas anteriores es correcta", "Las respuestas a) y b) son correctas") en posición coherente (p. ej., D).
+   - Verifica estrictamente que no existan dos preguntas con el mismo enunciado normalizado (ignorando mayúsculas, tildes y puntuación) en el mismo examen.
+   - Asigna en "justificacionLegal.norma" la norma real citada en "fundamento" de esa pregunta concreta, sin arrastrar normas por defecto de otras preguntas.
 Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D) cada una.`,
         responseMimeType: 'application/json',
         responseSchema: {
@@ -332,26 +355,51 @@ Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D
     const response = (await Promise.race([geminiCall, serverTimeout])) as any;
 
     const parsed = JSON.parse(response.text || '{}');
-    let preguntasFinales = Array.isArray(parsed.preguntas) ? parsed.preguntas : [];
+    const tituloLimpio =
+      limpiarEtiquetasCitasResiduales(parsed.titulo || '') ||
+      `Batería Oficial BOE (${ambito}) - ${targetCount} Preguntas${acotacionLimpia ? ` · [${acotacionLimpia}]` : ''}`;
+    const contextoCasoLimpio =
+      typeof parsed.contextoCaso === 'string' && parsed.contextoCaso.trim().length > 0
+        ? limpiarEtiquetasCitasResiduales(parsed.contextoCaso)
+        : undefined;
+    const leyesSolicitadasArr = leyesStr ? leyesStr.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
 
-    // Ensure all questions have 4 options and valid URLs
-    preguntasFinales.forEach((p: any, idx: number) => {
-      p.id = idx + 1;
-      if (!p.justificacionLegal) {
-        p.justificacionLegal = {
-          norma: 'Legislación consolidada del Estado',
-          articulo: 'Precepto general',
-          codigoBOE: 'BOE-A-2015-10565',
-          urlBOE: 'https://www.boe.es',
-          fundamento: 'Fundamentado en la normativa oficial consolidada publicada en www.boe.es.',
-        };
-      } else if (!p.justificacionLegal.urlBOE) {
-        p.justificacionLegal.urlBOE = 'https://www.boe.es';
-      }
+    let preguntasFinales = (Array.isArray(parsed.preguntas) ? parsed.preguntas : []).map((rawP: any, idx: number) => {
+      const pSanitizada = sanitizarPreguntaDeEtiquetas({
+        ...rawP,
+        id: idx + 1,
+        justificacionLegal: {
+          norma: rawP.justificacionLegal?.norma || 'Legislación consolidada del Estado',
+          articulo: rawP.justificacionLegal?.articulo || 'Precepto general',
+          codigoBOE: rawP.justificacionLegal?.codigoBOE || 'BOE-A',
+          urlBOE: rawP.justificacionLegal?.urlBOE || 'https://www.boe.es',
+          fundamento:
+            rawP.justificacionLegal?.fundamento ||
+            'Fundamentado en la normativa oficial consolidada publicada en www.boe.es.',
+        },
+      });
+      const resNorma = resolverNormaYLeyesDePregunta(pSanitizada, tituloLimpio, leyesSolicitadasArr);
+      return {
+        ...pSanitizada,
+        leyesRelacionadas:
+          resNorma.leyesRelacionadas.length > 0 ? resNorma.leyesRelacionadas : pSanitizada.leyesRelacionadas,
+        justificacionLegal: {
+          ...pSanitizada.justificacionLegal,
+          norma: resNorma.norma,
+          codigoBOE:
+            resNorma.codigoBOE !== 'BOE-A'
+              ? resNorma.codigoBOE
+              : pSanitizada.justificacionLegal.codigoBOE || 'BOE-A',
+          urlBOE:
+            resNorma.urlBOE !== 'https://www.boe.es'
+              ? resNorma.urlBOE
+              : pSanitizada.justificacionLegal.urlBOE || 'https://www.boe.es',
+        },
+      };
     });
 
     // AUDITORÍA RIGUROSA DE PREGUNTAS INÉDITAS, NO REPETICIÓN Y EXCLUSIÓN TOTAL:
-    // 1) Queda terminantemente prohibido repetir una misma pregunta en un mismo test.
+    // 1) Queda terminantemente prohibido repetir una misma pregunta (enunciado normalizado sin mayúsculas, tildes ni puntuación) en un mismo test.
     // 2) Queda terminantemente prohibido clonar una misma pregunta con diferentes respuestas (misma huella conceptual).
     // 3) Rotación obligatoria de preceptos: no repetir el mismo artículo legal concreto en el mismo test.
     // 4) Regla de exclusión: 0% de preguntas de leyes no marcadas en leyesStr.
@@ -370,7 +418,7 @@ Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D
     const huellasVistas = new Set<string>();
     const articulosVistos = new Set<string>();
     const excluidasNorm = new Set(
-      (preguntasExcluidas || []).map((p: string) => p.slice(0, 80).toLowerCase().trim())
+      (preguntasExcluidas || []).map((p: string) => normalizarEnunciadoParaDuplicados(p)).filter(Boolean)
     );
 
     // Detectar tags permitidos
@@ -426,14 +474,14 @@ Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D
 
     for (let i = 0; i < preguntasFinales.length; i++) {
       let p = preguntasFinales[i];
-      const normEnun = (p.enunciado || '').slice(0, 80).toLowerCase().trim();
+      const normEnun = normalizarEnunciadoParaDuplicados(p.enunciado || '');
       const huella = calcularHuellaPregunta(p.enunciado || '');
       const artKey = `${p.justificacionLegal?.norma || ''}_${p.justificacionLegal?.articulo || ''}`.toLowerCase().trim();
 
       const esDuplicadaOProhibida =
         !esPreguntaPermitidaPorLeyes(p) ||
-        enunciadosVistos.has(normEnun) ||
-        excluidasNorm.has(normEnun) ||
+        (normEnun.length > 0 && enunciadosVistos.has(normEnun)) ||
+        (normEnun.length > 0 && excluidasNorm.has(normEnun)) ||
         (huella && huellasVistas.has(huella)) ||
         articulosVistos.has(artKey);
 
@@ -442,7 +490,7 @@ Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D
         let reemplazo: any = null;
         while (bancoGarantizadoIdx < bancoGarantizado.preguntas.length) {
           const cand = bancoGarantizado.preguntas[bancoGarantizadoIdx++];
-          const candNormEnun = (cand.enunciado || '').slice(0, 80).toLowerCase().trim();
+          const candNormEnun = normalizarEnunciadoParaDuplicados(cand.enunciado || '');
           const candHuella = calcularHuellaPregunta(cand.enunciado || '');
           const candArtKey = `${cand.justificacionLegal?.norma || ''}_${cand.justificacionLegal?.articulo || ''}`.toLowerCase().trim();
 
@@ -458,23 +506,28 @@ Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D
         }
 
         if (!reemplazo) {
-          // Si se agotaron artículos únicos, buscar al menos con enunciado y huella única
+          // Si se agotaron artículos únicos, buscar al menos con enunciado normalizado único (jamás clonar uno ya visto)
           reemplazo = bancoGarantizado.preguntas.find(
-            (c) => !enunciadosVistos.has((c.enunciado || '').slice(0, 80).toLowerCase().trim())
-          ) || bancoGarantizado.preguntas[0];
+            (c) => !enunciadosVistos.has(normalizarEnunciadoParaDuplicados(c.enunciado || ''))
+          );
+        }
+
+        if (!reemplazo) {
+          // Si no existe reemplazo único disponible, descartar el duplicado en vez de emitir dos preguntas iguales
+          continue;
         }
 
         p = {
           ...reemplazo,
-          id: i + 1,
+          id: preguntasDepuradas.length + 1,
         };
       }
 
-      const finalNormEnun = (p.enunciado || '').slice(0, 80).toLowerCase().trim();
+      const finalNormEnun = normalizarEnunciadoParaDuplicados(p.enunciado || '');
       const finalHuella = calcularHuellaPregunta(p.enunciado || '');
       const finalArtKey = `${p.justificacionLegal?.norma || ''}_${p.justificacionLegal?.articulo || ''}`.toLowerCase().trim();
 
-      enunciadosVistos.add(finalNormEnun);
+      if (finalNormEnun) enunciadosVistos.add(finalNormEnun);
       if (finalHuella) huellasVistas.add(finalHuella);
       articulosVistos.add(finalArtKey);
 
@@ -483,7 +536,7 @@ Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D
 
     preguntasFinales = preguntasDepuradas;
 
-    // Completar si faltaran preguntas
+    // Completar si faltaran preguntas (siempre garantizando 0 duplicados por enunciado normalizado)
     if (preguntasFinales.length < targetCount) {
       const bancoAux = generarBancoPreguntasBOE(
         tipo,
@@ -496,8 +549,8 @@ Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D
       );
       for (const r of bancoAux.preguntas) {
         if (preguntasFinales.length >= targetCount) break;
-        const rNorm = (r.enunciado || '').slice(0, 80).toLowerCase().trim();
-        if (!enunciadosVistos.has(rNorm)) {
+        const rNorm = normalizarEnunciadoParaDuplicados(r.enunciado || '');
+        if (rNorm && !enunciadosVistos.has(rNorm)) {
           enunciadosVistos.add(rNorm);
           preguntasFinales.push({
             ...r,
@@ -509,29 +562,61 @@ Genera exactamente ${targetCount} preguntas completas con 4 opciones (A, B, C, D
       preguntasFinales = preguntasFinales.slice(0, targetCount);
     }
 
-    // Enriquecer con identificador canónico inédito y huella de verificación
-    preguntasFinales.forEach((p: any, idx: number) => {
-      p.id = idx + 1;
-      p.codigoInedita = generarCodigoInedita(idx + 1, p.justificacionLegal?.norma || 'BOE', p.justificacionLegal?.articulo || 'Art');
-      p.huellaAuditoria = calcularHuellaPregunta(p.enunciado || '');
+    // Verificación final anti-duplicados + limpieza de etiquetas y resolución de norma por pregunta
+    const { preguntasUnicas: sinDuplicadosFinales } = eliminarPreguntasDuplicadasEnExamen(preguntasFinales, true);
+    preguntasFinales = sinDuplicadosFinales.map((p: any, idx: number) => {
+      const pLimpia = sanitizarPreguntaDeEtiquetas(p);
+      const resNorma = resolverNormaYLeyesDePregunta(pLimpia, tituloLimpio, leyesSolicitadasArr);
+      return {
+        ...pLimpia,
+        id: idx + 1,
+        leyesRelacionadas:
+          resNorma.leyesRelacionadas.length > 0 ? resNorma.leyesRelacionadas : pLimpia.leyesRelacionadas,
+        justificacionLegal: {
+          ...pLimpia.justificacionLegal,
+          norma: resNorma.norma,
+          codigoBOE:
+            resNorma.codigoBOE !== 'BOE-A'
+              ? resNorma.codigoBOE
+              : pLimpia.justificacionLegal.codigoBOE || 'BOE-A',
+          urlBOE:
+            resNorma.urlBOE !== 'https://www.boe.es'
+              ? resNorma.urlBOE
+              : pLimpia.justificacionLegal.urlBOE || 'https://www.boe.es',
+        },
+        codigoInedita: generarCodigoInedita(idx + 1, resNorma.norma || 'BOE', pLimpia.justificacionLegal?.articulo || 'Art'),
+        huellaAuditoria: calcularHuellaPregunta(pLimpia.enunciado || ''),
+      };
     });
 
-    // Aplicar balanceo riguroso de opciones: elimina sesgo de letra y sesgo de longitud
+    // Aplicar balanceo riguroso de opciones: elimina sesgo de letra y longitud preservando opciones combinadas INAP
     preguntasFinales = balancearYDistribuirOpciones(preguntasFinales);
 
-    // Filtrar leyes aplicadas al conjunto seleccionado
-    const leyesAplicadasFinales = Array.isArray(parsed.leyesBOEAplicadas) && parsed.leyesBOEAplicadas.length > 0
-      ? parsed.leyesBOEAplicadas
-      : (leyesStr ? leyesStr.split(',').map((s: string) => s.trim()) : ['Legislación consolidada www.boe.es']);
+    // Derivar leyes aplicadas reales a partir de las normas efectivamente resueltas en las preguntas
+    const normasRealesDetectadas = Array.from(
+      new Set(
+        preguntasFinales
+          .map((p: any) => p.justificacionLegal?.norma)
+          .filter((n: any): n is string => typeof n === 'string' && !esNormaGenerica(n))
+      )
+    );
+    const leyesAplicadasFinales =
+      normasRealesDetectadas.length > 0
+        ? normasRealesDetectadas
+        : Array.isArray(parsed.leyesBOEAplicadas) && parsed.leyesBOEAplicadas.length > 0
+        ? parsed.leyesBOEAplicadas.map((l: string) => limpiarEtiquetasCitasResiduales(l)).filter(Boolean)
+        : leyesSolicitadasArr.length > 0
+        ? leyesSolicitadasArr
+        : ['Legislación consolidada www.boe.es'];
 
     const tipoFinal = parsed.tipo || tipo;
     return res.json({
       source: 'gemini_boe',
-      titulo: parsed.titulo || `Batería Oficial BOE (${ambito}) - ${targetCount} Preguntas${acotacionLimpia ? ` · [${acotacionLimpia}]` : ''}`,
+      titulo: tituloLimpio,
       tipo: tipoFinal,
       categoria: tipoFinal === 'supuesto' ? 'supuesto_ia' : 'test_ia',
       ambito: parsed.ambito || ambito,
-      contextoCaso: parsed.contextoCaso,
+      contextoCaso: contextoCasoLimpio,
       leyesBOEAplicadas: leyesAplicadasFinales,
       preguntas: preguntasFinales,
     });
@@ -748,59 +833,84 @@ Cada pregunta debe tener obligatoriamente:
 
     // Convert into application standard ExamenCompleto format
     const tipoFinal = parsed.tipo === 'supuesto' || parsed.contextoCaso ? 'supuesto' : 'unitario';
+    const tituloPDF = limpiarEtiquetasCitasResiduales(parsed.titulo || fileName.replace(/\.pdf$/i, ''));
+    const preguntasPDFRaw = parsed.preguntas.map((p: any, idx: number) => {
+      const solMatch = (p.solucion || '').toUpperCase().match(/[A-D]/);
+      const solLetra = solMatch ? solMatch[0] : 'A';
+      const baseQ = sanitizarPreguntaDeEtiquetas({
+        id: p.numero || idx + 1,
+        enunciado: p.enunciado || '',
+        esReserva: !!p.es_reserva,
+        opciones: [
+          {
+            id: 'A',
+            texto: p.opciones?.A || '',
+            esCorrecta: solLetra === 'A',
+            explicacion: solLetra === 'A' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
+          },
+          {
+            id: 'B',
+            texto: p.opciones?.B || '',
+            esCorrecta: solLetra === 'B',
+            explicacion: solLetra === 'B' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
+          },
+          {
+            id: 'C',
+            texto: p.opciones?.C || '',
+            esCorrecta: solLetra === 'C',
+            explicacion: solLetra === 'C' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
+          },
+          {
+            id: 'D',
+            texto: p.opciones?.D || '',
+            esCorrecta: solLetra === 'D',
+            explicacion: solLetra === 'D' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
+          },
+        ],
+        justificacionLegal: {
+          norma: p.justificacionLegal?.norma || 'Normativa oficial publicada en el BOE',
+          articulo: p.justificacionLegal?.articulo || 'Plantilla Oficial de Respuestas',
+          codigoBOE: 'BOE-A',
+          urlBOE: p.justificacionLegal?.urlBOE || 'https://www.boe.es',
+          fundamento:
+            p.justificacionLegal?.fundamento ||
+            `Solución oficial ${solLetra} extraída de la plantilla de respuestas del examen.`,
+        },
+      });
+      const resNorma = resolverNormaYLeyesDePregunta(baseQ, tituloPDF);
+      return {
+        ...baseQ,
+        leyesRelacionadas: resNorma.leyesRelacionadas.length > 0 ? resNorma.leyesRelacionadas : undefined,
+        justificacionLegal: {
+          ...baseQ.justificacionLegal,
+          norma: resNorma.norma,
+          codigoBOE: resNorma.codigoBOE,
+          urlBOE: resNorma.urlBOE !== 'https://www.boe.es' ? resNorma.urlBOE : baseQ.justificacionLegal.urlBOE,
+        },
+      };
+    });
+
+    const { preguntasUnicas: preguntasPDFUnicas } = eliminarPreguntasDuplicadasEnExamen(preguntasPDFRaw, true);
+    const leyesRealesPDF = Array.from(
+      new Set(
+        preguntasPDFUnicas
+          .map((q) => q.justificacionLegal?.norma)
+          .filter((n): n is string => Boolean(n) && !esNormaGenerica(n))
+      )
+    );
+
     const examenConvertido = {
       id: `PDF-${Date.now()}`,
-      titulo: parsed.titulo || fileName.replace(/\.pdf$/i, ''),
+      titulo: tituloPDF,
       tipo: tipoFinal,
       categoria: tipoFinal === 'supuesto' ? 'supuesto_oficial' : 'test_oficial',
       ambito: parsed.ambito === 'CAM' ? 'CAM' : parsed.ambito === 'AMBOS' ? 'AMBOS' : 'AGE',
       origen: 'oficial_json',
       fecha: new Date().toISOString().split('T')[0],
-      contextoCaso: parsed.contextoCaso,
+      contextoCaso: parsed.contextoCaso ? limpiarEtiquetasCitasResiduales(parsed.contextoCaso) : undefined,
       tematicas: ['procedimiento_administrativo'],
-      leyesBOEAplicadas: ['Legislación oficial publicada en www.boe.es'],
-      preguntas: parsed.preguntas.map((p: any, idx: number) => {
-        const solMatch = (p.solucion || '').toUpperCase().match(/[A-D]/);
-        const solLetra = solMatch ? solMatch[0] : 'A';
-        return {
-          id: p.numero || idx + 1,
-          enunciado: p.enunciado,
-          esReserva: !!p.es_reserva,
-          opciones: [
-            {
-              id: 'A',
-              texto: p.opciones?.A || 'Opción A',
-              esCorrecta: solLetra === 'A',
-              explicacion: solLetra === 'A' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
-            },
-            {
-              id: 'B',
-              texto: p.opciones?.B || 'Opción B',
-              esCorrecta: solLetra === 'B',
-              explicacion: solLetra === 'B' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
-            },
-            {
-              id: 'C',
-              texto: p.opciones?.C || 'Opción C',
-              esCorrecta: solLetra === 'C',
-              explicacion: solLetra === 'C' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
-            },
-            {
-              id: 'D',
-              texto: p.opciones?.D || 'Opción D',
-              esCorrecta: solLetra === 'D',
-              explicacion: solLetra === 'D' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
-            },
-          ],
-          justificacionLegal: {
-            norma: p.justificacionLegal?.norma || 'Normativa oficial publicada en el BOE',
-            articulo: p.justificacionLegal?.articulo || 'Plantilla Oficial de Respuestas',
-            codigoBOE: 'BOE-A',
-            urlBOE: p.justificacionLegal?.urlBOE || 'https://www.boe.es',
-            fundamento: p.justificacionLegal?.fundamento || `Solución oficial ${solLetra} extraída de la plantilla de respuestas del examen.`,
-          },
-        };
-      }),
+      leyesBOEAplicadas: leyesRealesPDF.length > 0 ? leyesRealesPDF : ['Legislación oficial publicada en www.boe.es'],
+      preguntas: preguntasPDFUnicas,
     };
 
     return res.json({
@@ -926,7 +1036,8 @@ Asigna justificacionLegal fundamentada en la normativa oficial del BOE (www.boe.
     const lineasExamen = examText.split('\n');
     const plantillaDirecta = extraerPlantillaDeRespuestasCompleta(lineasExamen);
 
-    const rawPreguntas = parsed.preguntas.map((p: any, idx: number) => {
+    const tituloTextoLimpio = limpiarEtiquetasCitasResiduales(parsed.titulo || title);
+    const rawPreguntasMapeadas = parsed.preguntas.map((p: any, idx: number) => {
       const qNum = p.numero || idx + 1;
       const esReserva = !!p.es_reserva;
       const solDirecta = esReserva
@@ -939,33 +1050,33 @@ Asigna justificacionLegal fundamentada en la normativa oficial del BOE (www.boe.
         (p.solucion && p.solucion.toUpperCase().includes('ANUL')) ||
         (esReserva ? plantillaDirecta.anuladasReserva.has(qNum) : plantillaDirecta.anuladasOrdinarias.has(qNum))
       );
-      return {
+      const baseQ = sanitizarPreguntaDeEtiquetas({
         id: qNum,
-        enunciado: p.enunciado,
+        enunciado: p.enunciado || '',
         esReserva,
         esAnulada,
         opciones: [
           {
             id: 'A',
-            texto: p.opciones?.A || 'Opción A',
+            texto: p.opciones?.A || '',
             esCorrecta: solLetra === 'A',
             explicacion: solLetra === 'A' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
           },
           {
             id: 'B',
-            texto: p.opciones?.B || 'Opción B',
+            texto: p.opciones?.B || '',
             esCorrecta: solLetra === 'B',
             explicacion: solLetra === 'B' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
           },
           {
             id: 'C',
-            texto: p.opciones?.C || 'Opción C',
+            texto: p.opciones?.C || '',
             esCorrecta: solLetra === 'C',
             explicacion: solLetra === 'C' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
           },
           {
             id: 'D',
-            texto: p.opciones?.D || 'Opción D',
+            texto: p.opciones?.D || '',
             esCorrecta: solLetra === 'D',
             explicacion: solLetra === 'D' ? 'Respuesta oficial según plantilla del examen' : 'Opción descartada según plantilla oficial',
           },
@@ -975,10 +1086,27 @@ Asigna justificacionLegal fundamentada en la normativa oficial del BOE (www.boe.
           articulo: p.justificacionLegal?.articulo || 'Plantilla Oficial de Respuestas',
           codigoBOE: 'BOE-A',
           urlBOE: p.justificacionLegal?.urlBOE || 'https://www.boe.es',
-          fundamento: p.justificacionLegal?.fundamento || (esAnulada ? 'Pregunta declarada ANULADA por la Comisión Permanente de Selección.' : `Solución oficial ${solLetra} extraída de la plantilla de respuestas del examen.`),
+          fundamento:
+            p.justificacionLegal?.fundamento ||
+            (esAnulada
+              ? 'Pregunta declarada ANULADA por la Comisión Permanente de Selección.'
+              : `Solución oficial ${solLetra} extraída de la plantilla de respuestas del examen.`),
+        },
+      });
+      const resNorma = resolverNormaYLeyesDePregunta(baseQ, tituloTextoLimpio);
+      return {
+        ...baseQ,
+        leyesRelacionadas: resNorma.leyesRelacionadas.length > 0 ? resNorma.leyesRelacionadas : undefined,
+        justificacionLegal: {
+          ...baseQ.justificacionLegal,
+          norma: resNorma.norma,
+          codigoBOE: resNorma.codigoBOE,
+          urlBOE: resNorma.urlBOE !== 'https://www.boe.es' ? resNorma.urlBOE : baseQ.justificacionLegal.urlBOE,
         },
       };
     });
+
+    const { preguntasUnicas: rawPreguntas } = eliminarPreguntasDuplicadasEnExamen(rawPreguntasMapeadas, true);
 
     // Asegurar 5 preguntas de reserva si hay suficientes preguntas y no se marcaron
     const reservasDetectadas = rawPreguntas.filter((p: any) => p.esReserva).length;
@@ -1028,18 +1156,26 @@ Asigna justificacionLegal fundamentada en la normativa oficial del BOE (www.boe.
       }
     });
 
+    const leyesRealesTexto = Array.from(
+      new Set(
+        rawPreguntas
+          .map((q) => q.justificacionLegal?.norma)
+          .filter((n): n is string => Boolean(n) && !esNormaGenerica(n))
+      )
+    );
+
     const tipoFinal = parsed.tipo === 'supuesto' || Boolean(parsed.contextoCaso && parsed.contextoCaso.trim().length > 30) ? 'supuesto' : 'unitario';
     const examenConvertido = {
       id: `TXT-${Date.now()}`,
-      titulo: parsed.titulo || title,
+      titulo: tituloTextoLimpio,
       tipo: tipoFinal,
       categoria: tipoFinal === 'supuesto' ? 'supuesto_oficial' : 'test_oficial',
       ambito: parsed.ambito === 'CAM' ? 'CAM' : parsed.ambito === 'AMBOS' ? 'AMBOS' : 'AGE',
       origen: 'oficial_json',
       fecha: new Date().toISOString().split('T')[0],
-      contextoCaso: parsed.contextoCaso?.trim() || undefined,
+      contextoCaso: parsed.contextoCaso?.trim() ? limpiarEtiquetasCitasResiduales(parsed.contextoCaso) : undefined,
       tematicas: ['procedimiento_administrativo'],
-      leyesBOEAplicadas: ['Legislación oficial publicada en www.boe.es'],
+      leyesBOEAplicadas: leyesRealesTexto.length > 0 ? leyesRealesTexto : ['Legislación oficial publicada en www.boe.es'],
       preguntas: rawPreguntas,
     };
 
@@ -1116,11 +1252,13 @@ DIRECTIVAS JURÍDICAS OBLIGATORIAS (PROHIBIDO PREGUNTAS AL AZAR O GENÉRICAS):
 4. ESTRUCTURA EXACTA DE 20 PREGUNTAS:
    - Preguntas 1 a 15: PREGUNTAS ORDINARIAS ('es_reserva': false).
    - Preguntas 16 a 20: PREGUNTAS DE RESERVA ('es_reserva': true, correspondientes a Reserva 1, Reserva 2, Reserva 3, Reserva 4 y Reserva 5).
-5. HOMOGENEIDAD Y EQUILIBRIO:
-   - 4 alternativas de respuesta (A, B, C, D) rigurosas, homogéneas en longitud y verosimilitud técnica.
-   - Distribución equitativa de soluciones correctas (aprox. 25% para A, B, C, D).
+5. HOMOGENEIDAD, EQUILIBRIO, LIMPIEZA Y ANTI-DUPLICADOS:
+   - 4 alternativas de respuesta (A, B, C, D) completas (jamás truncadas ni vacías), rigurosas y homogéneas en verosimilitud técnica.
+   - Puedes incluir ocasionalmente (2-3 preguntas) opciones combinadas estilo INAP ("Todas las respuestas anteriores son correctas", "Ninguna de las respuestas anteriores es correcta", "Las respuestas a) y b) son correctas") en posición coherente (p. ej. D).
+   - Distribución equitativa de soluciones correctas (aprox. 25% para A, B, C, D) en el resto de preguntas.
    - Al menos 4-5 preguntas formuladas en sentido negativo ("Señale la opción INCORRECTA:", "NO es conforme a derecho:").
-   - Justificación legal detallada con referencia a la norma consolidada en www.boe.es o BOCM (${leyesContexto}).
+   - PROHIBIDO repetir dos preguntas con el mismo enunciado normalizado (ignorando mayúsculas, tildes y puntuación) y PROHIBIDO insertar etiquetas residuales como [cite: ...].
+   - Justificación legal detallada cuya propiedad "justificacionLegal.norma" coincida exactamente con la ley citada en "fundamento" (${leyesContexto}).
 
 TEXTO COMPLETO DEL SUPUESTO PRÁCTICO APORTADO:
 """
@@ -1200,40 +1338,43 @@ ${caseText.trim()}
       }
 
       if (parsedResponse && Array.isArray(parsedResponse.preguntas) && parsedResponse.preguntas.length > 0) {
-        const rawPreguntas = parsedResponse.preguntas.slice(0, 20).map((p: any, idx: number) => {
+        const tituloSupuesto = limpiarEtiquetasCitasResiduales(
+          titulo || parsedResponse.titulo || `Supuesto Práctico Personalizado (${ambito}) - 20 Preguntas`
+        );
+        const rawPreguntasMapeadas = parsedResponse.preguntas.slice(0, 20).map((p: any, idx: number) => {
           const num = idx + 1;
           const esReserva = num > 15 || !!p.es_reserva;
           const numeroReserva = esReserva ? (num > 15 ? num - 15 : idx + 1) : undefined;
           const solLetra = (p.solucion || 'A').toUpperCase().trim();
 
-          return {
+          const baseQ = sanitizarPreguntaDeEtiquetas({
             id: num,
-            enunciado: p.enunciado,
+            enunciado: p.enunciado || '',
             esReserva,
             numeroReserva,
             activaEnEvaluacion: !esReserva,
             opciones: [
               {
                 id: 'A',
-                texto: p.opciones?.A || 'Opción A',
+                texto: p.opciones?.A || '',
                 esCorrecta: solLetra === 'A',
                 explicacion: solLetra === 'A' ? 'Respuesta fundamentada según la normativa del supuesto' : 'Opción no conforme al supuesto de hecho',
               },
               {
                 id: 'B',
-                texto: p.opciones?.B || 'Opción B',
+                texto: p.opciones?.B || '',
                 esCorrecta: solLetra === 'B',
                 explicacion: solLetra === 'B' ? 'Respuesta fundamentada según la normativa del supuesto' : 'Opción no conforme al supuesto de hecho',
               },
               {
                 id: 'C',
-                texto: p.opciones?.C || 'Opción C',
+                texto: p.opciones?.C || '',
                 esCorrecta: solLetra === 'C',
                 explicacion: solLetra === 'C' ? 'Respuesta fundamentada según la normativa del supuesto' : 'Opción no conforme al supuesto de hecho',
               },
               {
                 id: 'D',
-                texto: p.opciones?.D || 'Opción D',
+                texto: p.opciones?.D || '',
                 esCorrecta: solLetra === 'D',
                 explicacion: solLetra === 'D' ? 'Respuesta fundamentada según la normativa del supuesto' : 'Opción no conforme al supuesto de hecho',
               },
@@ -1245,14 +1386,33 @@ ${caseText.trim()}
               urlBOE: p.justificacionLegal?.urlBOE || 'https://www.boe.es',
               fundamento: p.justificacionLegal?.fundamento || `Fundamentación jurídica aplicable a la solución ${solLetra}.`,
             },
+          });
+          const resNorma = resolverNormaYLeyesDePregunta(baseQ, tituloSupuesto, Array.isArray(leyes) ? leyes : undefined);
+          return {
+            ...baseQ,
+            leyesRelacionadas: resNorma.leyesRelacionadas.length > 0 ? resNorma.leyesRelacionadas : undefined,
+            justificacionLegal: {
+              ...baseQ.justificacionLegal,
+              norma: resNorma.norma,
+              codigoBOE: resNorma.codigoBOE !== 'BOE-A' ? resNorma.codigoBOE : baseQ.justificacionLegal.codigoBOE,
+              urlBOE: resNorma.urlBOE !== 'https://www.boe.es' ? resNorma.urlBOE : baseQ.justificacionLegal.urlBOE,
+            },
           };
         });
 
-        // Completar a 20 con preguntas ancladas si el modelo devolvió entre 15 y 19
+        // Eliminar duplicados por enunciado normalizado y completar hasta 20 con preguntas únicas
+        const { preguntasUnicas: rawPreguntas } = eliminarPreguntasDuplicadasEnExamen(rawPreguntasMapeadas, false);
+        const vistosSupuesto = new Set(
+          rawPreguntas.map((q) => normalizarEnunciadoParaDuplicados(q.enunciado)).filter(Boolean)
+        );
+
         if (rawPreguntas.length < 20) {
           const complementarias = generar20PreguntasAlineadasAlCaso(caseText, ambito, leyes, titulo).preguntas;
           for (const comp of complementarias) {
             if (rawPreguntas.length >= 20) break;
+            const claveComp = normalizarEnunciadoParaDuplicados(comp.enunciado);
+            if (claveComp && vistosSupuesto.has(claveComp)) continue;
+            if (claveComp) vistosSupuesto.add(claveComp);
             const num = rawPreguntas.length + 1;
             const esReserva = num > 15;
             rawPreguntas.push({
@@ -1265,19 +1425,42 @@ ${caseText.trim()}
           }
         }
 
-        const preguntasBalanceadas = balancearYDistribuirOpciones(rawPreguntas);
+        // Asegurar numeración final exacta (1..15 ordinarias, 16..20 reserva)
+        const preguntasNumeradas = rawPreguntas.slice(0, 20).map((q, idx) => {
+          const num = idx + 1;
+          const esReserva = num > 15;
+          return {
+            ...q,
+            id: num,
+            esReserva,
+            numeroReserva: esReserva ? num - 15 : undefined,
+            activaEnEvaluacion: !esReserva,
+          };
+        });
+
+        const preguntasBalanceadas = balancearYDistribuirOpciones(preguntasNumeradas);
+        const normasRealesCaso = Array.from(
+          new Set(
+            preguntasBalanceadas
+              .map((q) => q.justificacionLegal?.norma)
+              .filter((n): n is string => Boolean(n) && !esNormaGenerica(n))
+          )
+        );
 
         const examenCompleto = {
           id: `SUP-CASE-${Date.now()}`,
-          titulo: titulo || parsedResponse.titulo || `Supuesto Práctico Personalizado (${ambito}) - 20 Preguntas`,
+          titulo: tituloSupuesto,
           tipo: 'supuesto',
           categoria: 'supuesto_ia',
           ambito,
           origen: 'oficial_json',
           fecha: new Date().toISOString().split('T')[0],
-          contextoCaso: caseText.trim(),
+          contextoCaso: limpiarEtiquetasCitasResiduales(caseText.trim()),
           tematicas: ['procedimiento_administrativo', 'presupuestos_hacienda', 'funcion_publica_personal'],
-          leyesBOEAplicadas: parsedResponse.leyesBOEAplicadas || (Array.isArray(leyes) && leyes.length > 0 ? leyes : ['Legislación consolidada del BOE y BOCM']),
+          leyesBOEAplicadas:
+            normasRealesCaso.length > 0
+              ? normasRealesCaso
+              : parsedResponse.leyesBOEAplicadas || (Array.isArray(leyes) && leyes.length > 0 ? leyes : ['Legislación consolidada del BOE y BOCM']),
           preguntas: preguntasBalanceadas,
         };
 

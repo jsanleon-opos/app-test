@@ -5783,6 +5783,15 @@ export function generarBancoPreguntasBOE(
   const excluidasNorm = new Set(
     (preguntasExcluidas || []).map((p) => normalizarTexto(p.slice(0, 80)))
   );
+  const normalizarEnunciadoCompleto = (texto: string = ''): string =>
+    normalizarTexto(texto)
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const excluidasCompletasNorm = new Set(
+    (preguntasExcluidas || []).map((p) => normalizarEnunciadoCompleto(p)).filter(Boolean)
+  );
   const huellasExcluidas = new Set(
     (preguntasExcluidas || []).map((p) => calcularHuellaPregunta(p))
   );
@@ -5793,8 +5802,8 @@ export function generarBancoPreguntasBOE(
   const articulosUsados = new Set<string>();
 
   const esPreguntaCompletamenteInedita = (p: PreguntaExamen, permitirReusoArticulo = false): boolean => {
-    const normEnun = normalizarTexto(p.enunciado.slice(0, 80));
-    if (enunciadosUsados.has(normEnun) || excluidasNorm.has(normEnun)) return false;
+    const normEnun = normalizarEnunciadoCompleto(p.enunciado);
+    if (enunciadosUsados.has(normEnun) || excluidasCompletasNorm.has(normEnun)) return false;
 
     const huella = calcularHuellaPregunta(p.enunciado);
     if (huella && (huellasUsadas.has(huella) || huellasExcluidas.has(huella))) return false;
@@ -5827,7 +5836,12 @@ export function generarBancoPreguntasBOE(
       if (bucketPorTag[t].length < cantidadDeseada) {
         PREGUNTAS_UNITARIAS_BOE.forEach((p) => {
           const pTags = getNormaTagsDePregunta(p);
-          if (pTags.includes(t) && !bucketPorTag[t].some((item) => item.id === p.id && item.enunciado === p.enunciado)) {
+          if (
+            pTags.includes(t) &&
+            !bucketPorTag[t].some(
+              (item) => normalizarEnunciadoCompleto(item.enunciado) === normalizarEnunciadoCompleto(p.enunciado)
+            )
+          ) {
             bucketPorTag[t].push(p);
           }
         });
@@ -5845,10 +5859,10 @@ export function generarBancoPreguntasBOE(
           const bAfinidad = calcularAfinidadConAcotacion(b);
           if (aAfinidad !== bAfinidad) return bAfinidad - aAfinidad;
 
-          const aNormEnunciado = normalizarTexto(a.enunciado.slice(0, 80));
-          const bNormEnunciado = normalizarTexto(b.enunciado.slice(0, 80));
-          const aExcluida = excluidasNorm.has(aNormEnunciado) ? 1 : 0;
-          const bExcluida = excluidasNorm.has(bNormEnunciado) ? 1 : 0;
+          const aNormEnunciado = normalizarEnunciadoCompleto(a.enunciado);
+          const bNormEnunciado = normalizarEnunciadoCompleto(b.enunciado);
+          const aExcluida = excluidasCompletasNorm.has(aNormEnunciado) ? 1 : 0;
+          const bExcluida = excluidasCompletasNorm.has(bNormEnunciado) ? 1 : 0;
           if (aExcluida !== bExcluida) return aExcluida - bExcluida;
 
           return Math.random() - 0.5;
@@ -5867,7 +5881,7 @@ export function generarBancoPreguntasBOE(
         let idx = indicesPorTag[tagActual] % bucket.length;
 
         // BÚSQUEDA DE PREGUNTA INÉDITA:
-        // 1) Que el enunciado no se repita en este test
+        // 1) Que el enunciado normalizado no se repita en este test
         // 2) Que la huella conceptual no sea la misma (impide misma pregunta con diferentes respuestas)
         // 3) Que el artículo legal evaluado sea inédito dentro del test
         let intentos = 0;
@@ -5910,13 +5924,22 @@ export function generarBancoPreguntasBOE(
           }
         }
 
-        // Si se agotó el banco estricto, tomar la candidata con menor similitud pero garantizando no repetir enunciado
+        // Pase 4: Garantizar al menos enunciado normalizado único (jamás emitir dos preguntas iguales en el mismo examen)
         if (!elegida) {
-          elegida = bucket.find((p) => !enunciadosUsados.has(normalizarTexto(p.enunciado.slice(0, 80)))) || bucket[idx];
+          elegida =
+            bucket.find((p) => !enunciadosUsados.has(normalizarEnunciadoCompleto(p.enunciado))) ||
+            tagsConPreguntas
+              .flatMap((t) => bucketPorTag[t])
+              .find((p) => !enunciadosUsados.has(normalizarEnunciadoCompleto(p.enunciado))) ||
+            null;
+        }
+
+        if (!elegida) {
+          break;
         }
 
         // Registrar huellas para blindaje anti-duplicados
-        const normEnun = normalizarTexto(elegida.enunciado.slice(0, 80));
+        const normEnun = normalizarEnunciadoCompleto(elegida.enunciado);
         enunciadosUsados.add(normEnun);
         const huella = calcularHuellaPregunta(elegida.enunciado);
         if (huella) huellasUsadas.add(huella);
@@ -5936,8 +5959,9 @@ export function generarBancoPreguntasBOE(
       const baseValida = compatibles.length > 0 ? compatibles : fuenteBase;
       const baseAleatoria = [...baseValida].sort(() => Math.random() - 0.5);
       for (let i = 0; i < cantidadDeseada; i++) {
-        const elegida = baseAleatoria.find((p) => !enunciadosUsados.has(normalizarTexto(p.enunciado.slice(0, 80)))) || baseAleatoria[i % baseAleatoria.length];
-        enunciadosUsados.add(normalizarTexto(elegida.enunciado.slice(0, 80)));
+        const elegida = baseAleatoria.find((p) => !enunciadosUsados.has(normalizarEnunciadoCompleto(p.enunciado)));
+        if (!elegida) break;
+        enunciadosUsados.add(normalizarEnunciadoCompleto(elegida.enunciado));
         preguntasSeleccionadas.push(elegida);
       }
     }
@@ -5945,8 +5969,9 @@ export function generarBancoPreguntasBOE(
     // Si no se especificaron leyes, distribuir uniformemente sobre la base completa aleatorizada
     const baseAleatoria = [...fuenteBase].sort(() => Math.random() - 0.5);
     for (let i = 0; i < cantidadDeseada; i++) {
-      const elegida = baseAleatoria.find((p) => !enunciadosUsados.has(normalizarTexto(p.enunciado.slice(0, 80)))) || baseAleatoria[i % baseAleatoria.length];
-      enunciadosUsados.add(normalizarTexto(elegida.enunciado.slice(0, 80)));
+      const elegida = baseAleatoria.find((p) => !enunciadosUsados.has(normalizarEnunciadoCompleto(p.enunciado)));
+      if (!elegida) break;
+      enunciadosUsados.add(normalizarEnunciadoCompleto(elegida.enunciado));
       preguntasSeleccionadas.push(elegida);
     }
   }

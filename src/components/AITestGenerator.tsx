@@ -25,6 +25,7 @@ import {
   asegurarSeparacionYNormativaReserva,
   obtenerRecursosArgumentacionDePregunta,
   guardarEnLocalStorageSeguro,
+  validarOpcionesIncompletasExamen,
 } from '../utils/jsonExamHelper';
 import {
   leerDatoPersistenteSincrono,
@@ -742,7 +743,22 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
         onExamenGuardado(examenNormalizado);
         const ordCount = examenNormalizado.preguntas.filter((p) => !p.esReserva).length;
         const resCount = examenNormalizado.preguntas.filter((p) => p.esReserva).length;
-        mostrarAviso(`¡Examen "${examenNormalizado.titulo}" (${ordCount} ordinarias + ${resCount} de reserva) importado con éxito!`, 'exito');
+        const alertasOpciones = validarOpcionesIncompletasExamen(examenNormalizado.preguntas);
+        if (alertasOpciones.length > 0) {
+          const numsAfectados = Array.from(
+            new Set(
+              alertasOpciones.map((a) =>
+                a.esReserva ? `R${a.numeroReserva || a.preguntaId}` : `#${a.preguntaId}`
+              )
+            )
+          ).join(', ');
+          mostrarAviso(
+            `Examen "${examenNormalizado.titulo}" importado (${ordCount} ord. + ${resCount} res.), pero se detectaron opciones incompletas o truncadas en las preguntas: ${numsAfectados}.`,
+            'error'
+          );
+        } else {
+          mostrarAviso(`¡Examen "${examenNormalizado.titulo}" (${ordCount} ordinarias + ${resCount} de reserva) importado con éxito!`, 'exito');
+        }
       })
       .catch((err: any) => {
         mostrarAviso('Error al importar archivo: ' + (err?.message || 'Formato no válido'), 'error');

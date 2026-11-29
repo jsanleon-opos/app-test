@@ -19,6 +19,9 @@ import {
   obtenerNormaEfectivaDePregunta,
   deducirNormaOTemaDesdeTexto,
   obtenerReferenciaConvocatoriaOficial,
+  extraerNormaExplicitaDeTexto,
+  extraerTodasLasNormasExplicitasDeTexto,
+  resolverNormaYLeyesDePregunta,
 } from './tematicaClassifier';
 import {
   DOCUMENTOS_INICIALES_BIBLIOTECA,
@@ -408,13 +411,245 @@ export function limpiarTextoJSON(raw: string): string {
 }
 
 /**
+ * Elimina automáticamente etiquetas residuales de citación (ej. [cite: 12], [cite: ...], [source: ...], [ref: ...])
+ * preservando los saltos de línea y limpiando espacios sobrantes alrededor de la puntuación.
+ */
+export function limpiarEtiquetasCitasResiduales(texto?: string): string {
+  if (typeof texto !== 'string' || !texto) return '';
+  return texto
+    .replace(/\s*\[(?:cite|source|ref)(?:\s*:[^\]]*|\s+\d[^\]]*|\s*)\]/gi, '')
+    .replace(/\s*\[cite:[^\]]*\]/gi, '')
+    .replace(/([ \t]+)([.,;:?!)])/g, '$2')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
+}
+
+/**
+ * Sanitiza todos los campos textuales de una pregunta eliminando etiquetas residuales [cite:...].
+ */
+export function sanitizarPreguntaDeEtiquetas(pregunta: PreguntaExamen): PreguntaExamen {
+  const limpiarOpcional = (valor?: string): string | undefined => {
+    if (typeof valor !== 'string') return valor;
+    const limpio = limpiarEtiquetasCitasResiduales(valor);
+    return limpio.length > 0 ? limpio : undefined;
+  };
+
+  return {
+    ...pregunta,
+    enunciado: limpiarEtiquetasCitasResiduales(pregunta.enunciado),
+    opciones: (pregunta.opciones || []).map((o) => ({
+      ...o,
+      texto: limpiarEtiquetasCitasResiduales(o.texto),
+      explicacion: o.explicacion ? limpiarEtiquetasCitasResiduales(o.explicacion) : o.explicacion,
+    })),
+    justificacionLegal: {
+      ...pregunta.justificacionLegal,
+      norma: limpiarEtiquetasCitasResiduales(pregunta.justificacionLegal?.norma || ''),
+      articulo: limpiarEtiquetasCitasResiduales(pregunta.justificacionLegal?.articulo || '') || 'Precepto aplicable',
+      fundamento:
+        limpiarEtiquetasCitasResiduales(pregunta.justificacionLegal?.fundamento || '') ||
+        'Fundamentado en el Boletín Oficial del Estado (www.boe.es)',
+      ejemploPractico: limpiarOpcional(pregunta.justificacionLegal?.ejemploPractico),
+    },
+    ejemploPractico: limpiarOpcional(pregunta.ejemploPractico),
+    reglaMnemotecnica: limpiarOpcional(pregunta.reglaMnemotecnica),
+    analisisDistractores: limpiarOpcional(pregunta.analisisDistractores),
+    convocatoriasAparecida: limpiarOpcional(pregunta.convocatoriasAparecida),
+    leyesRelacionadas: Array.isArray(pregunta.leyesRelacionadas)
+      ? pregunta.leyesRelacionadas.map((l) => limpiarEtiquetasCitasResiduales(l)).filter(Boolean)
+      : pregunta.leyesRelacionadas,
+  };
+}
+
+/**
+ * Normaliza un enunciado para detección estricta de duplicados:
+ * ignora mayúsculas/minúsculas, tildes/diacríticos, numeración inicial y signos de puntuación.
+ */
+export function normalizarEnunciadoParaDuplicados(enunciado?: string): string {
+  if (!enunciado) return '';
+  return limpiarEtiquetasCitasResiduales(enunciado)
+    .replace(/^(?:(?:pregunta|cuesti[oó]n|item)\s*)?#?(?:R\s*)?\d{1,3}\s*[\.\)\-\:ºª]*\s*/i, '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface PreguntaDuplicadaDescartada {
+  idOriginal: number;
+  enunciado: string;
+}
+
+/**
+ * Elimina preguntas duplicadas dentro del mismo examen comparando su enunciado normalizado.
+ */
+export function eliminarPreguntasDuplicadasEnExamen(
+  preguntas: PreguntaExamen[],
+  renumerar: boolean = true
+): {
+  preguntasUnicas: PreguntaExamen[];
+  duplicadosEliminados: PreguntaDuplicadaDescartada[];
+} {
+  const vistos = new Set<string>();
+  const preguntasUnicas: PreguntaExamen[] = [];
+  const duplicadosEliminados: PreguntaDuplicadaDescartada[] = [];
+
+  for (const p of preguntas) {
+    const clave = normalizarEnunciadoParaDuplicados(p.enunciado);
+    if (clave.length > 0 && vistos.has(clave)) {
+      duplicadosEliminados.push({ idOriginal: p.id, enunciado: p.enunciado });
+      continue;
+    }
+    if (clave.length > 0) {
+      vistos.add(clave);
+    }
+    preguntasUnicas.push(p);
+  }
+
+  if (renumerar && duplicadosEliminados.length > 0) {
+    let numOrd = 1;
+    let numRes = 1;
+    const totalOrd = preguntasUnicas.filter((q) => !q.esReserva).length;
+    return {
+      preguntasUnicas: preguntasUnicas.map((q) => {
+        if (q.esReserva) {
+          const rActual = numRes++;
+          return { ...q, id: totalOrd + rActual, numeroReserva: rActual };
+        }
+        return { ...q, id: numOrd++ };
+      }),
+      duplicadosEliminados,
+    };
+  }
+
+  return { preguntasUnicas, duplicadosEliminados };
+}
+
+export interface InconsistenciaOpcionPregunta {
+  preguntaId: number;
+  preguntaIndex: number;
+  esReserva?: boolean;
+  numeroReserva?: number;
+  opcionId: 'A' | 'B' | 'C' | 'D';
+  textoActual: string;
+  motivo: 'vacia' | 'demasiado_corta' | 'truncada';
+  descripcion: string;
+}
+
+/**
+ * Valida las opciones de todas las preguntas de un examen antes de guardar o importar,
+ * detectando opciones vacías, de menos de 2 caracteres o visiblemente truncadas
+ * (ej. "Las respuestas", "Tecla Windows +", conectores colgantes o paréntesis sin cerrar).
+ */
+export function validarOpcionesIncompletasExamen(
+  preguntas: PreguntaExamen[]
+): InconsistenciaOpcionPregunta[] {
+  const alertas: InconsistenciaOpcionPregunta[] = [];
+
+  (preguntas || []).forEach((p, idx) => {
+    (p.opciones || []).forEach((opc) => {
+      const texto = limpiarEtiquetasCitasResiduales(opc.texto || '').trim();
+
+      if (!texto) {
+        alertas.push({
+          preguntaId: p.id,
+          preguntaIndex: idx,
+          esReserva: p.esReserva,
+          numeroReserva: p.numeroReserva,
+          opcionId: opc.id,
+          textoActual: texto,
+          motivo: 'vacia',
+          descripcion: 'Opción vacía sin texto.',
+        });
+        return;
+      }
+
+      if (texto.length < 2) {
+        alertas.push({
+          preguntaId: p.id,
+          preguntaIndex: idx,
+          esReserva: p.esReserva,
+          numeroReserva: p.numeroReserva,
+          opcionId: opc.id,
+          textoActual: texto,
+          motivo: 'demasiado_corta',
+          descripcion: `Texto demasiado corto ("${texto}", menos de 2 caracteres).`,
+        });
+        return;
+      }
+
+      // 1. Frases combinadas cortadas (ej. "Las respuestas", "Todas las", "Ninguna de las")
+      const esCombinadaTruncada =
+        /^(?:las?\s+respuestas?|las?\s+opciones?|todas?\s+las?(?:\s+respuestas?)?|ninguna\s+de\s+las?(?:\s+respuestas?)?|ambas\s+respuestas?)$/i.test(
+          texto
+        ) ||
+        /\b(?:las?\s+respuestas?|las?\s+opciones?|todas?\s+las?|ninguna\s+de\s+las?)\s*$/i.test(texto);
+
+      // 2. Atajos de teclado u operadores colgantes (ej. "Tecla Windows +", "Ctrl +", "Alt +")
+      const esOperadorTruncado =
+        /(?:\s[\+\=\/]\s*$|\b(?:tecla|windows|win|ctrl|control|alt|shift|may[uú]s|cmd|fn)\b[^+]*\+\s*$)/i.test(
+          texto
+        ) || /[,;:–—]\s*$/.test(texto);
+
+      // 3. Paréntesis, corchetes o comillas angulares abiertas sin cerrar
+      const abreParentesis = (texto.match(/\(/g) || []).length > (texto.match(/\)/g) || []).length;
+      const abreCorchete = (texto.match(/\[/g) || []).length > (texto.match(/\]/g) || []).length;
+      const abreComilla = (texto.match(/«/g) || []).length > (texto.match(/»/g) || []).length;
+
+      // 4. Conector, artículo o preposición colgante al final de una frase truncada
+      const palabras = texto.split(/\s+/);
+      const terminaEnConectorMultiLetra =
+        palabras.length >= 2 &&
+        /\b(?:de|del|al|en|por|para|con|sin|sobre|entre|seg[uú]n|hacia|desde|hasta|mediante|durante|que|cuyo|cuya|cuyos|cuyas|donde|cuando|como|ni|el|la|los|las|un|una|unos|unas|su|sus|este|esta|estos|estas)\s*$/i.test(
+          texto
+        );
+      const terminaEnConjuncionSimple =
+        palabras.length >= 2 &&
+        /\b(?:y|o|e|u)\s*$/.test(texto) &&
+        !/\b(?:grupo|subgrupo|anexo|letra|apartado|tipo|secci[oó]n|opci[oó]n|nivel|grado|clase|categor[ií]a|plan|modelo)\s+[yeou]\s*$/i.test(
+          texto
+        );
+
+      if (
+        esCombinadaTruncada ||
+        esOperadorTruncado ||
+        abreParentesis ||
+        abreCorchete ||
+        abreComilla ||
+        terminaEnConectorMultiLetra ||
+        terminaEnConjuncionSimple
+      ) {
+        alertas.push({
+          preguntaId: p.id,
+          preguntaIndex: idx,
+          esReserva: p.esReserva,
+          numeroReserva: p.numeroReserva,
+          opcionId: opc.id,
+          textoActual: texto,
+          motivo: 'truncada',
+          descripcion: `Posible opción truncada o incompleta: "${texto}".`,
+        });
+      }
+    });
+  });
+
+  return alertas;
+}
+
+/**
  * Convierte un objeto o string JSON (o incluso parsea opciones tipo { A, B, C, D })
  * a un objeto ExamenCompleto válido para el simulador interactivo con
  * separación estricta de preguntas ordinarias y preguntas de reserva según la normativa.
  */
 export function validarYConvertirJSON(
   obj: any,
-  opcionesInternas?: { preservarResultadoIntegro?: boolean }
+  opcionesInternas?: {
+    preservarResultadoIntegro?: boolean;
+    onDuplicadosEliminados?: (duplicados: PreguntaDuplicadaDescartada[]) => void;
+  }
 ): ExamenCompleto {
   if (!obj || typeof obj !== 'object') {
     throw new Error('El archivo no contiene un objeto JSON estructurado válido.');
@@ -441,9 +676,9 @@ export function validarYConvertirJSON(
     fusionarSubtemasBibliotecaEnLocalStorage(obj.subtemasBiblioteca);
   }
 
-  // Título
-  const titulo = typeof obj.titulo === 'string' && obj.titulo.trim().length > 0
-    ? obj.titulo.trim()
+  // Título (limpiando posibles etiquetas residuales [cite:...])
+  const titulo = typeof obj.titulo === 'string' && limpiarEtiquetasCitasResiduales(obj.titulo).length > 0
+    ? limpiarEtiquetasCitasResiduales(obj.titulo)
     : 'Examen Oficial Importado';
 
   // Preguntas ordinarias y posibles preguntas de reserva en arrays separados
@@ -476,7 +711,7 @@ export function validarYConvertirJSON(
 
   const preguntasValidadas: PreguntaExamen[] = rawPreguntas.map((p: any, idx: number) => {
     const id = typeof p.id === 'number' ? p.id : typeof p.numero === 'number' ? p.numero : idx + 1;
-    const enunciado = p.enunciado || p.pregunta || `Pregunta #${id}`;
+    const enunciado = limpiarEtiquetasCitasResiduales(p.enunciado || p.pregunta || '') || `Pregunta #${id}`;
 
     let opciones: OpcionPregunta[] = [];
 
@@ -514,13 +749,15 @@ export function validarYConvertirJSON(
           /\*+$/.test(texto.trim()) ||
           /\[x\]/i.test(texto);
 
-        texto = texto.replace(/\(correcta\)/i, '').replace(/\*+$/, '').replace(/^\*+\s*/, '').trim();
+        texto = limpiarEtiquetasCitasResiduales(
+          texto.replace(/\(correcta\)/i, '').replace(/\*+$/, '').replace(/^\*+\s*/, '').trim()
+        );
 
         return {
           id: letraId,
           texto,
           esCorrecta: tieneMarcaCorrecta,
-          explicacion: o.explicacion || '',
+          explicacion: limpiarEtiquetasCitasResiduales(o.explicacion || ''),
         };
       });
     }
@@ -539,13 +776,15 @@ export function validarYConvertirJSON(
             /\*+$/.test(texto.trim()) ||
             /\[x\]/i.test(texto);
 
-          texto = texto.replace(/\(correcta\)/i, '').replace(/\*+$/, '').replace(/^\*+\s*/, '').trim();
+          texto = limpiarEtiquetasCitasResiduales(
+            texto.replace(/\(correcta\)/i, '').replace(/\*+$/, '').replace(/^\*+\s*/, '').trim()
+          );
 
           return {
             id: l,
             texto,
             esCorrecta: tieneMarcaCorrecta,
-            explicacion: p.explicacion || '',
+            explicacion: limpiarEtiquetasCitasResiduales(p.explicacion || ''),
           };
         });
     }
@@ -582,16 +821,57 @@ export function validarYConvertirJSON(
     }
 
     const esAnulada = !!(p.esAnulada || p.es_anulada || p.anulada);
-    const normaResuelta = obtenerNormaEfectivaDePregunta(
-      { ...p, enunciado, opciones },
-      { titulo, leyesBOEAplicadas: obj.leyesBOEAplicadas }
+
+    const fundamentoLimpio = limpiarEtiquetasCitasResiduales(p.justificacionLegal?.fundamento || '');
+    const normaDeclaradaLimpia = limpiarEtiquetasCitasResiduales(p.justificacionLegal?.norma || '');
+    const articuloLimpio = limpiarEtiquetasCitasResiduales(p.justificacionLegal?.articulo || '') || 'Precepto aplicable';
+    const ejemploJustifLimpio = p.justificacionLegal?.ejemploPractico
+      ? limpiarEtiquetasCitasResiduales(p.justificacionLegal.ejemploPractico) || undefined
+      : undefined;
+
+    const preguntaBaseParaNorma = {
+      ...p,
+      enunciado,
+      opciones,
+      justificacionLegal: {
+        ...p.justificacionLegal,
+        norma: normaDeclaradaLimpia,
+        articulo: articuloLimpio,
+        fundamento: fundamentoLimpio,
+      },
+    };
+
+    const resolucionNorma = resolverNormaYLeyesDePregunta(
+      preguntaBaseParaNorma,
+      titulo,
+      obj.leyesBOEAplicadas
     );
-    const leyesRel =
-      Array.isArray(p.leyesRelacionadas) && p.leyesRelacionadas.some((l: string) => !esNormaGenerica(l))
-        ? p.leyesRelacionadas.filter((l: string) => !esNormaGenerica(l))
+
+    const normaResuelta = opcionesInternas?.preservarResultadoIntegro
+      ? !esNormaGenerica(normaDeclaradaLimpia)
+        ? normaDeclaradaLimpia
+        : obtenerNormaEfectivaDePregunta(preguntaBaseParaNorma, { titulo, leyesBOEAplicadas: obj.leyesBOEAplicadas })
+      : resolucionNorma.norma;
+
+    const leyesRel = opcionesInternas?.preservarResultadoIntegro
+      ? Array.isArray(p.leyesRelacionadas) && p.leyesRelacionadas.some((l: string) => !esNormaGenerica(l))
+        ? p.leyesRelacionadas.map((l: string) => limpiarEtiquetasCitasResiduales(l)).filter((l: string) => !esNormaGenerica(l))
         : !esNormaGenerica(normaResuelta)
         ? [normaResuelta]
-        : undefined;
+        : undefined
+      : resolucionNorma.leyesRelacionadas.length > 0
+      ? resolucionNorma.leyesRelacionadas
+      : undefined;
+
+    const codigoBOEResuelto =
+      !opcionesInternas?.preservarResultadoIntegro && resolucionNorma.codigoBOE !== 'BOE-A'
+        ? resolucionNorma.codigoBOE
+        : p.justificacionLegal?.codigoBOE || resolucionNorma.codigoBOE || 'BOE-A';
+
+    const urlBOEResuelta =
+      !opcionesInternas?.preservarResultadoIntegro && resolucionNorma.urlBOE !== 'https://www.boe.es'
+        ? resolucionNorma.urlBOE
+        : p.justificacionLegal?.urlBOE || resolucionNorma.urlBOE || 'https://www.boe.es';
 
     const recursosRaw = Array.isArray(p.recursosArgumentacion)
       ? p.recursosArgumentacion
@@ -606,6 +886,13 @@ export function validarYConvertirJSON(
       recursosArgumentacion: recursosRaw,
     });
 
+    const convRaw =
+      p.convocatoriasAparecida ||
+      p.convocatoria ||
+      p.convocatoriaOficial ||
+      obj.convocatoriaOficial ||
+      obj.convocatoria;
+
     return {
       id,
       enunciado,
@@ -613,24 +900,19 @@ export function validarYConvertirJSON(
       tematica: p.tematica,
       codigoInedita: p.codigoInedita || p.codigoUnicoInedita,
       huellaAuditoria: p.huellaAuditoria,
-      ejemploPractico: p.ejemploPractico,
-      reglaMnemotecnica: p.reglaMnemotecnica,
-      analisisDistractores: p.analisisDistractores,
-      convocatoriasAparecida:
-        p.convocatoriasAparecida ||
-        p.convocatoria ||
-        p.convocatoriaOficial ||
-        obj.convocatoriaOficial ||
-        obj.convocatoria,
+      ejemploPractico: p.ejemploPractico ? limpiarEtiquetasCitasResiduales(p.ejemploPractico) || undefined : undefined,
+      reglaMnemotecnica: p.reglaMnemotecnica ? limpiarEtiquetasCitasResiduales(p.reglaMnemotecnica) || undefined : undefined,
+      analisisDistractores: p.analisisDistractores ? limpiarEtiquetasCitasResiduales(p.analisisDistractores) || undefined : undefined,
+      convocatoriasAparecida: convRaw ? limpiarEtiquetasCitasResiduales(String(convRaw)) || undefined : undefined,
       leyesRelacionadas: leyesRel,
       recursosArgumentacion: recursosResueltos.length > 0 ? recursosResueltos : undefined,
       justificacionLegal: {
-        norma: !esNormaGenerica(p.justificacionLegal?.norma) ? p.justificacionLegal.norma : normaResuelta,
-        articulo: p.justificacionLegal?.articulo || 'Precepto aplicable',
-        codigoBOE: p.justificacionLegal?.codigoBOE || 'BOE-A',
-        urlBOE: p.justificacionLegal?.urlBOE || 'https://www.boe.es',
-        fundamento: p.justificacionLegal?.fundamento || 'Fundamentado en el Boletín Oficial del Estado (www.boe.es)',
-        ejemploPractico: p.justificacionLegal?.ejemploPractico,
+        norma: normaResuelta,
+        articulo: articuloLimpio,
+        codigoBOE: codigoBOEResuelto,
+        urlBOE: urlBOEResuelta,
+        fundamento: fundamentoLimpio || 'Fundamentado en el Boletín Oficial del Estado (www.boe.es)',
+        ejemploPractico: ejemploJustifLimpio,
       },
       esReserva,
       numeroReserva: numRes,
@@ -641,13 +923,24 @@ export function validarYConvertirJSON(
     };
   });
 
-  // Si ninguna pregunta estaba marcada como reserva en el origen, respetar el formato original sin inventar reservas
-  // Salvo que vengan expresamente identificadas en el archivo, todas las preguntas se mantienen como ordinarias.
-
+  // Eliminar duplicados por enunciado normalizado en importaciones nuevas (nunca al restaurar historial íntegro)
+  let preguntasTrasDedup = preguntasValidadas;
+  if (!opcionesInternas?.preservarResultadoIntegro) {
+    const tieneRespuestasPrevias =
+      obj.resultado?.respuestasUsuario && Object.keys(obj.resultado.respuestasUsuario).length > 0;
+    const { preguntasUnicas, duplicadosEliminados } = eliminarPreguntasDuplicadasEnExamen(
+      preguntasValidadas,
+      !tieneRespuestasPrevias
+    );
+    preguntasTrasDedup = preguntasUnicas;
+    if (duplicadosEliminados.length > 0) {
+      opcionesInternas?.onDuplicadosEliminados?.(duplicadosEliminados);
+    }
+  }
 
   // Asegurar que las preguntas ordinarias vayan primero y las de reserva al final
-  const ordinarias = preguntasValidadas.filter((p) => !p.esReserva);
-  const reservas = preguntasValidadas.filter((p) => p.esReserva);
+  const ordinarias = preguntasTrasDedup.filter((p) => !p.esReserva);
+  const reservas = preguntasTrasDedup.filter((p) => p.esReserva);
 
   // Asegurar numeración secuencial de reserva (1 a 5)
   let rCount = 1;
@@ -719,6 +1012,28 @@ export function validarYConvertirJSON(
   const categoriaFinal: CategoriaExamen =
     (obj.categoria as CategoriaExamen) || deducirCategoriaExamen(tipoFinal, obj.origen || 'oficial_json');
 
+  const contextoCasoLimpio =
+    typeof obj.contextoCaso === 'string' && obj.contextoCaso.trim().length > 0
+      ? limpiarEtiquetasCitasResiduales(obj.contextoCaso)
+      : undefined;
+
+  const normasRealesPreguntas = Array.from(
+    new Set(
+      preguntasActualizadas
+        .map((q) => q.justificacionLegal?.norma)
+        .filter((n): n is string => Boolean(n) && !esNormaGenerica(n))
+    )
+  );
+  const leyesBOERaw = Array.isArray(obj.leyesBOEAplicadas)
+    ? obj.leyesBOEAplicadas.map((l: any) => limpiarEtiquetasCitasResiduales(String(l))).filter(Boolean)
+    : [];
+  const leyesBOEAplicadasFinal =
+    !opcionesInternas?.preservarResultadoIntegro && normasRealesPreguntas.length > 0
+      ? normasRealesPreguntas
+      : leyesBOERaw.length > 0
+      ? leyesBOERaw
+      : ['Legislación consolidada en www.boe.es'];
+
   return {
     id: obj.id || `JSON-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     testBaseId: typeof obj.testBaseId === 'string' && obj.testBaseId ? obj.testBaseId : undefined,
@@ -731,9 +1046,9 @@ export function validarYConvertirJSON(
     origen: obj.origen || 'oficial_json',
     fecha: obj.fecha || new Date().toISOString().split('T')[0],
     dificultad: obj.dificultad,
-    contextoCaso: obj.contextoCaso,
+    contextoCaso: contextoCasoLimpio,
     tematicas: obj.tematicas || ['procedimiento_administrativo'],
-    leyesBOEAplicadas: obj.leyesBOEAplicadas || ['Legislación consolidada en www.boe.es'],
+    leyesBOEAplicadas: leyesBOEAplicadasFinal,
     testsIncluidos: Array.isArray(obj.testsIncluidos) ? obj.testsIncluidos : undefined,
     preguntas: preguntasActualizadas,
     anotaciones,
@@ -895,6 +1210,7 @@ export function asegurarSeparacionYNormativaReserva(examen: ExamenCompleto): Exa
 export interface OpcionesParseoExamen {
   eliminarReservasSiNoConstan?: boolean;
   forzarSinReservas?: boolean;
+  onDuplicadosEliminados?: (duplicados: PreguntaDuplicadaDescartada[]) => void;
 }
 
 /**
@@ -1006,9 +1322,15 @@ export function parsearTextoOArchivoJSON(
     const parsed = JSON.parse(cleaned);
     if (Array.isArray(parsed)) {
       // Lista de exámenes
-      return parsed.map((item) => procesarSalida(validarYConvertirJSON(item)));
+      return parsed.map((item) =>
+        procesarSalida(
+          validarYConvertirJSON(item, { onDuplicadosEliminados: opciones?.onDuplicadosEliminados })
+        )
+      );
     }
-    return procesarSalida(validarYConvertirJSON(parsed));
+    return procesarSalida(
+      validarYConvertirJSON(parsed, { onDuplicadosEliminados: opciones?.onDuplicadosEliminados })
+    );
   } catch (jsonErr) {
     // Intento 2: Buscar un bloque JSON dentro del texto (entre la primera { y la última })
     const primerLlave = cleaned.indexOf('{');
@@ -1017,14 +1339,18 @@ export function parsearTextoOArchivoJSON(
       try {
         const subJson = cleaned.substring(primerLlave, ultimaLlave + 1);
         const parsed = JSON.parse(subJson);
-        return procesarSalida(validarYConvertirJSON(parsed));
+        return procesarSalida(
+          validarYConvertirJSON(parsed, { onDuplicadosEliminados: opciones?.onDuplicadosEliminados })
+        );
       } catch {
         // Continuar al parser de texto plano
       }
     }
 
     // Intento 3: Parser heurístico de texto plano (.txt con preguntas)
-    const examenDesdeTexto = parsearPreguntasDesdeTextoPlano(cleaned);
+    const examenDesdeTexto = parsearPreguntasDesdeTextoPlano(cleaned, {
+      onDuplicadosEliminados: opciones?.onDuplicadosEliminados,
+    });
     if (examenDesdeTexto) {
       return procesarSalida(examenDesdeTexto);
     }
@@ -1034,234 +1360,76 @@ export function parsearTextoOArchivoJSON(
 }
 
 /**
- * Detecta la fundamentación legal y enlace oficial del BOE a partir del texto
- * de la pregunta o del relato del supuesto práctico.
+ * Detecta la fundamentación legal y enlace oficial del BOE priorizando estrictamente:
+ * 1) Norma citada explícitamente en la explicación / fundamento legal de la pregunta
+ * 2) Norma citada explícitamente en el enunciado de la pregunta
+ * 3) Norma citada en el título del examen
+ * 4) Norma citada en el relato del supuesto práctico (si procede)
+ * Evita falsos positivos (ej. "constitución de la garantía" -> CE o "presupuesto base de licitación" -> LGP).
  */
 function detectarFundamentacionLegal(
   textoPregunta: string,
   textoSupuesto?: string,
-  explicacionAdicional?: string
-): { norma: string; articulo: string; codigoBOE: string; urlBOE: string; fundamento: string } {
-  const combinado = `${textoPregunta} ${textoSupuesto || ''} ${explicacionAdicional || ''}`.toLowerCase();
+  explicacionAdicional?: string,
+  tituloExamen?: string
+): { norma: string; articulo: string; codigoBOE: string; urlBOE: string; fundamento: string; leyesRelacionadas: string[] } {
+  const explicacionLimpia = limpiarEtiquetasCitasResiduales(explicacionAdicional || '');
+  const enunciadoLimpio = limpiarEtiquetasCitasResiduales(textoPregunta || '');
+  const tituloLimpio = limpiarEtiquetasCitasResiduales(tituloExamen || '');
 
-  // Extraer número de artículo si está presente (ej. "artículo 21", "art. 70", etc.)
-  const artMatch = `${textoPregunta} ${explicacionAdicional || ''}`.match(
-    /(?:art[íi]culo|art\.?)\s*(\d+(?:\s*(?:bis|ter|qu[aá]ter))?)/i
+  // Extraer número de artículo priorizando la explicación/fundamento y luego el enunciado
+  const artMatch = `${explicacionLimpia} ${enunciadoLimpio}`.match(
+    /(?:art[íi]culos?|arts?\.?)\s*(\d+(?:\.\d+)?(?:\s*(?:bis|ter|qu[aá]ter))?)/i
   );
   const articulo = artMatch ? `Artículo ${artMatch[1]}` : 'Precepto aplicable';
 
-  if (
-    combinado.includes('203/2021') ||
-    combinado.includes('reglamento de actuación y funcionamiento') ||
-    combinado.includes('sector público por medios electrónicos') ||
-    combinado.includes('medios electrónicos')
-  ) {
+  // 1. Resolver mediante el extractor estricto de normas reales (fundamento -> enunciado -> título)
+  const resolucion = resolverNormaYLeyesDePregunta(
+    {
+      enunciado: enunciadoLimpio,
+      justificacionLegal: {
+        fundamento: explicacionLimpia,
+      },
+    },
+    tituloLimpio
+  );
+
+  if (!esNormaGenerica(resolucion.norma)) {
     return {
-      norma: 'Real Decreto 203/2021, de 30 de marzo: Reglamento de actuación y funcionamiento del sector público por medios electrónicos',
+      norma: resolucion.norma,
       articulo,
-      codigoBOE: 'BOE-A-2021-5032',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2021-5032',
-      fundamento: explicacionAdicional || 'Fundamentado en el Real Decreto 203/2021 (Reglamento de medios electrónicos AGE) en el BOE.',
+      codigoBOE: resolucion.codigoBOE || 'BOE-A',
+      urlBOE: resolucion.urlBOE || 'https://www.boe.es',
+      fundamento: explicacionLimpia || `Fundamentado en ${resolucion.norma} (www.boe.es).`,
+      leyesRelacionadas: resolucion.leyesRelacionadas.length > 0 ? resolucion.leyesRelacionadas : [resolucion.norma],
     };
   }
 
-  if (combinado.includes('39/2015') || combinado.includes('procedimiento administrativo com')) {
-    return {
-      norma: 'Ley 39/2015, de 1 de octubre, del Procedimiento Administrativo Común de las Administraciones Públicas',
-      articulo,
-      codigoBOE: 'BOE-A-2015-10565',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2015-10565',
-      fundamento: explicacionAdicional || 'Fundamentado en el articulado oficial de la Ley 39/2015 en el BOE.',
-    };
+  // 2. Si es un supuesto práctico sin cita explícita en la pregunta, consultar la norma explícita del relato del caso
+  if (textoSupuesto) {
+    const normaSupuesto = extraerNormaExplicitaDeTexto(textoSupuesto);
+    if (normaSupuesto) {
+      return {
+        norma: normaSupuesto.norma,
+        articulo,
+        codigoBOE: normaSupuesto.codigoBOE || 'BOE-A',
+        urlBOE: normaSupuesto.urlBOE || 'https://www.boe.es',
+        fundamento: explicacionLimpia || `Fundamentado en ${normaSupuesto.norma} (www.boe.es).`,
+        leyesRelacionadas: [normaSupuesto.norma],
+      };
+    }
   }
 
-  if (
-    combinado.includes('trebep') ||
-    combinado.includes('5/2015') ||
-    combinado.includes('estatuto básico del empleado') ||
-    combinado.includes('empleado público')
-  ) {
-    return {
-      norma: 'Real Decreto Legislativo 5/2015, de 30 de octubre: Estatuto Básico del Empleado Público (TREBEP)',
-      articulo,
-      codigoBOE: 'BOE-A-2015-11719',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2015-11719',
-      fundamento: explicacionAdicional || 'Fundamentado en el Estatuto Básico del Empleado Público (TREBEP).',
-    };
-  }
-
-  if (combinado.includes('40/2015') || combinado.includes('régimen jurídico del sector público') || combinado.includes('regimen juridico')) {
-    return {
-      norma: 'Ley 40/2015, de 1 de octubre, de Régimen Jurídico del Sector Público',
-      articulo,
-      codigoBOE: 'BOE-A-2015-10566',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2015-10566',
-      fundamento: explicacionAdicional || 'Fundamentado en la Ley 40/2015 de Régimen Jurídico del Sector Público.',
-    };
-  }
-
-  if (
-    combinado.includes('3/2018') ||
-    combinado.includes('lopdgdd') ||
-    combinado.includes('protección de datos') ||
-    combinado.includes('proteccion de datos')
-  ) {
-    return {
-      norma: 'Ley Orgánica 3/2018, de 5 de diciembre, de Protección de Datos Personales y garantía de los derechos digitales',
-      articulo,
-      codigoBOE: 'BOE-A-2018-16673',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2018-16673',
-      fundamento: explicacionAdicional || 'Fundamentado en la Ley Orgánica 3/2018 de Protección de Datos Personales (BOE).',
-    };
-  }
-
-  if (combinado.includes('364/1995') || (combinado.includes('ingreso') && combinado.includes('provisión'))) {
-    return {
-      norma: 'Real Decreto 364/1995, de 10 de marzo: Reglamento General de Ingreso y Provisión de Puestos de Trabajo AGE',
-      articulo,
-      codigoBOE: 'BOE-A-1995-8770',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1995-8770',
-      fundamento: explicacionAdicional || 'Fundamentado en el Reglamento General de Ingreso y Provisión de la AGE (RD 364/1995).',
-    };
-  }
-
-  if (combinado.includes('365/1995') || combinado.includes('situaciones administrativas')) {
-    return {
-      norma: 'Real Decreto 365/1995, de 10 de marzo: Reglamento de Situaciones Administrativas de los Funcionarios Civiles AGE',
-      articulo,
-      codigoBOE: 'BOE-A-1995-8771',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1995-8771',
-      fundamento: explicacionAdicional || 'Fundamentado en el Reglamento de Situaciones Administrativas de la AGE (RD 365/1995).',
-    };
-  }
-
-  if (
-    combinado.includes('constitución') ||
-    combinado.includes('constitucion') ||
-    combinado.includes('carta magna') ||
-    /\bce\b/.test(combinado)
-  ) {
-    return {
-      norma: 'Constitución Española de 1978',
-      articulo,
-      codigoBOE: 'BOE-A-1978-31229',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1978-31229',
-      fundamento: explicacionAdicional || 'Fundamentado en el texto oficial de la Constitución Española en www.boe.es.',
-    };
-  }
-
-  if (combinado.includes('9/2017') || combinado.includes('contratos del sector público') || combinado.includes('lcsp')) {
-    return {
-      norma: 'Ley 9/2017, de 8 de noviembre, de Contratos del Sector Público (LCSP)',
-      articulo,
-      codigoBOE: 'BOE-A-2017-12902',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2017-12902',
-      fundamento: explicacionAdicional || 'Fundamentado en la Ley 9/2017 de Contratos del Sector Público.',
-    };
-  }
-
-  if (combinado.includes('2/2012') || combinado.includes('estabilidad presupuestaria') || combinado.includes('sostenibilidad financiera') || combinado.includes('loepsf')) {
-    return {
-      norma: 'Ley Orgánica 2/2012, de 27 de abril, de Estabilidad Presupuestaria y Sostenibilidad Financiera (LOEPSF)',
-      articulo,
-      codigoBOE: 'BOE-A-2012-5730',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2012-5730',
-      fundamento: explicacionAdicional || 'Fundamentado en la Ley Orgánica 2/2012 de Estabilidad Presupuestaria y Sostenibilidad Financiera.',
-    };
-  }
-
-  if (combinado.includes('47/2003') || combinado.includes('presupuestaria') || combinado.includes('lgp')) {
-    return {
-      norma: 'Ley 47/2003, de 26 de noviembre, General Presupuestaria (LGP)',
-      articulo,
-      codigoBOE: 'BOE-A-2003-21618',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2003-21618',
-      fundamento: explicacionAdicional || 'Fundamentado en la Ley General Presupuestaria (Ley 47/2003).',
-    };
-  }
-
-  if (combinado.includes('19/2013') || combinado.includes('transparencia')) {
-    return {
-      norma: 'Ley 19/2013, de 9 de diciembre, de Transparencia, Acceso a la Información Pública y Buen Gobierno',
-      articulo,
-      codigoBOE: 'BOE-A-2013-12887',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2013-12887',
-      fundamento: explicacionAdicional || 'Fundamentado en la Ley 19/2013 de Transparencia del BOE.',
-    };
-  }
-
-  if (
-    combinado.includes('1708/2011') ||
-    combinado.includes('sistema español de archivos') ||
-    combinado.includes('archivo general de la administración')
-  ) {
-    return {
-      norma: 'Real Decreto 1708/2011, de 18 de noviembre, por el que se establece el Sistema Español de Archivos',
-      articulo,
-      codigoBOE: 'BOE-A-2011-18541',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2011-18541',
-      fundamento:
-        explicacionAdicional ||
-        'Fundamentado en el Real Decreto 1708/2011 del Sistema Español de Archivos (BOE).',
-    };
-  }
-
-  if (
-    combinado.includes('951/2005') ||
-    combinado.includes('marco general para la mejora de la calidad') ||
-    combinado.includes('cartas de servicios')
-  ) {
-    return {
-      norma: 'Real Decreto 951/2005, de 29 de julio, por el que se establece el marco general para la mejora de la calidad en la Administración General del Estado',
-      articulo,
-      codigoBOE: 'BOE-A-2005-14836',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2005-14836',
-      fundamento:
-        explicacionAdicional ||
-        'Fundamentado en el Real Decreto 951/2005 sobre mejora de la calidad en la AGE (BOE).',
-    };
-  }
-
-  if (
-    combinado.includes('366/2007') ||
-    (combinado.includes('accesibilidad') && combinado.includes('discapacidad'))
-  ) {
-    return {
-      norma: 'Real Decreto 366/2007, de 16 de marzo, por el que se establecen las condiciones de accesibilidad y no discriminación de las personas con discapacidad en sus relaciones con la Administración General del Estado',
-      articulo,
-      codigoBOE: 'BOE-A-2007-6567',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2007-6567',
-      fundamento:
-        explicacionAdicional ||
-        'Fundamentado en el Real Decreto 366/2007 de accesibilidad y no discriminación en la AGE (BOE).',
-    };
-  }
-
-  if (
-    combinado.includes('iv convenio') ||
-    combinado.includes('convenio único') ||
-    combinado.includes('convenio colectivo único') ||
-    combinado.includes('convenio colectivo de personal laboral')
-  ) {
-    return {
-      norma: 'IV Convenio colectivo único para el personal laboral de la Administración General del Estado',
-      articulo,
-      codigoBOE: 'BOE-A-2019-7414',
-      urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2019-7414',
-      fundamento:
-        explicacionAdicional ||
-        'Fundamentado en el IV Convenio colectivo único para el personal laboral de la AGE (BOE).',
-    };
-  }
-
-  const normaDeducida = deducirNormaOTemaDesdeTexto(combinado);
+  // 3. Fallback temático seguro (Informática, Ofimática, etc.) sin falsos positivos normativos
+  const normaDeducida = deducirNormaOTemaDesdeTexto(`${explicacionLimpia} ${enunciadoLimpio} ${tituloLimpio}`);
   if (normaDeducida) {
     return {
       norma: normaDeducida,
       articulo,
       codigoBOE: 'BOE-A',
       urlBOE: 'https://www.boe.es',
-      fundamento: explicacionAdicional || `Fundamentado en ${normaDeducida}.`,
+      fundamento: explicacionLimpia || `Fundamentado en ${normaDeducida}.`,
+      leyesRelacionadas: [normaDeducida],
     };
   }
 
@@ -1270,7 +1438,8 @@ function detectarFundamentacionLegal(
     articulo,
     codigoBOE: 'BOE-A',
     urlBOE: 'https://www.boe.es',
-    fundamento: explicacionAdicional || 'Fundamentado en la normativa oficial consolidada publicada en www.boe.es.',
+    fundamento: explicacionLimpia || 'Fundamentado en la normativa oficial consolidada publicada en www.boe.es.',
+    leyesRelacionadas: [],
   };
 }
 
@@ -2153,90 +2322,33 @@ export interface OpcionDetectada {
 }
 
 /**
- * Parsea una línea para extraer una o múltiples opciones (ej: "a) 3 meses" o "a) 3 meses, b) 6 meses, c) 1 año, d) 2 años").
- * Protege estrictamente referencias legales como "art. 24.1.a)", "letra b)", "apartado c)" para evitar que se dividan
- * erróneamente en múltiples opciones dentro de párrafos extensos de artículos normativos.
+ * Parsea una línea para detectar un marcador de opción (A), B), C), D) o a), b), c), d))
+ * EXCLUSIVAMENTE al inicio de la línea.
+ * Nunca divide texto en mitad de una línea, protegiendo al 100% opciones combinadas como
+ * "d) Las respuestas a) y b) son correctas" y referencias legales como "art. 24.1.a)".
  */
 export function parsearOpcionesDeLinea(linea: string): OpcionDetectada[] {
   const clean = linea.trim();
   if (!clean) return [];
 
-  // Comprobar si la línea empieza con una letra de opción: A, B, C o D
-  const inicioMatch = clean.match(/^(?:[\*\_\s]*[\(\[]?\s*([A-Da-d])\s*[\)\]\.\-\:\/]+|\*?\s*([A-Da-d])\))\s*(.*)$/);
+  // Detectar marcador de opción estrictamente al inicio de línea (^):
+  // Soporta: "a) Texto", "A) Texto", "(a) Texto", "[A] Texto", "a. Texto", "a- Texto", "a: Texto", "* a) Texto"
+  const inicioMatch = clean.match(
+    /^(?:[\*\_\-\•\s]*(?:\(\s*([A-Da-d])\s*\)|\[\s*([A-Da-d])\s*\]|([A-Da-d])\s*\)|([A-Da-d])\s*[\.\-\:\/](?=\s|$)))\s*(.*)$/
+  );
   if (!inicioMatch) {
-    // Si la línea contiene opciones en el interior precedidas por encabezado tipo "Opciones: a) ..."
-    const matchInterior = clean.search(/(?:^|[\s\,\;])[\*\_\s]*[\(\[]?\s*[aA]\s*[\)\]\.\-\:]+\s+/);
-    if (matchInterior !== -1 && matchInterior > 0) {
-      return parsearOpcionesDeLinea(clean.substring(matchInterior).trim());
-    }
     return [];
   }
 
-  const primeraLetra = (inicioMatch[1] || inicioMatch[2]).toUpperCase() as 'A' | 'B' | 'C' | 'D';
-  const textoDespues = inicioMatch[3];
+  const primeraLetra = (
+    inicioMatch[1] ||
+    inicioMatch[2] ||
+    inicioMatch[3] ||
+    inicioMatch[4]
+  ).toUpperCase() as 'A' | 'B' | 'C' | 'D';
+  const textoDespues = limpiarEtiquetasCitasResiduales(inicioMatch[5] || '');
 
-  const letrasValidas: ('A' | 'B' | 'C' | 'D')[] = ['A', 'B', 'C', 'D'];
-  const idxPrimera = letrasValidas.indexOf(primeraLetra);
-
-  // Si es la opción D o no hay siguientes letras disponibles
-  if (idxPrimera === -1 || idxPrimera >= letrasValidas.length - 1) {
-    return [{ letra: primeraLetra, texto: textoDespues.trim() }];
-  }
-
-  // Buscar si dentro de textoDespues existen marcadores de opciones siguientes consecutivas
-  // Excluyendo siempre referencias a artículos legales (ej: art. 24.1.a), letra b), apartado c), etc.)
-  const regexCandidatos = /(?:^|[\s\,\;\.\—]+)([\*\_\s]*[\(\[]?\s*([A-Da-d])\s*[\)\]\.\-\:]+\s*)/g;
-  const matches = Array.from(textoDespues.matchAll(regexCandidatos));
-
-  const marcadoresValidos: { letra: 'A' | 'B' | 'C' | 'D'; index: number; longitud: number }[] = [];
-  let siguienteIndiceEsperado = idxPrimera + 1;
-
-  for (const m of matches) {
-    const letraEncontrada = m[2].toUpperCase() as 'A' | 'B' | 'C' | 'D';
-    if (siguienteIndiceEsperado < letrasValidas.length && letraEncontrada === letrasValidas[siguienteIndiceEsperado]) {
-      const matchPos = m.index!;
-      const textoPrevio = textoDespues.substring(Math.max(0, matchPos - 30), matchPos);
-
-      // Comprobar si está precedido por una referencia jurídica a letra, artículo, párrafo, apartado o número
-      const esReferenciaJuridica =
-        /\b(?:art|art[íi]culo|arts|apartado|apartados|p[aá]rrafo|p[aá]rrafos|letra|letras|inciso|secci[oó]n|n[uú]m|n[uú]mero|numeral|ordinal)\s*$/i.test(textoPrevio) ||
-        /\d+\.\s*$/.test(textoPrevio); // ej: "24.1."
-
-      if (!esReferenciaJuridica) {
-        marcadoresValidos.push({
-          letra: letraEncontrada,
-          index: matchPos + (m[0].length - m[1].length),
-          longitud: m[1].length,
-        });
-        siguienteIndiceEsperado++;
-      }
-    }
-  }
-
-  // Si no hay marcadores consecutivos válidos, es una sola opción con texto (párrafo/artículo largo)
-  if (marcadoresValidos.length === 0) {
-    return [{ letra: primeraLetra, texto: textoDespues.trim() }];
-  }
-
-  // Si hay marcadores válidos consecutivos en la misma línea
-  const resultado: OpcionDetectada[] = [];
-  let posActual = 0;
-  let letraActual = primeraLetra;
-
-  for (const sig of marcadoresValidos) {
-    let fragmento = textoDespues.substring(posActual, sig.index).trim();
-    fragmento = fragmento.replace(/[\,\;\.\—]+$/, '').trim();
-    resultado.push({ letra: letraActual, texto: fragmento });
-
-    posActual = sig.index + sig.longitud;
-    letraActual = sig.letra;
-  }
-
-  let fragmentoFinal = textoDespues.substring(posActual).trim();
-  fragmentoFinal = fragmentoFinal.replace(/[\,\;\.\—]+$/, '').trim();
-  resultado.push({ letra: letraActual, texto: fragmentoFinal });
-
-  return resultado;
+  return [{ letra: primeraLetra, texto: textoDespues }];
 }
 
 export interface InfoCandidatoPregunta {
@@ -2436,7 +2548,10 @@ export function generarReglaMnemotecnicaAutomatica(
  *   sin romper ni mezclar líneas del documento.
  * - Extrae con máxima precisión la plantilla de soluciones oficial (ej: "1.b, 2.a, 3.c...").
  */
-function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
+function parsearPreguntasDesdeTextoPlano(
+  txt: string,
+  opcionesInternas?: { onDuplicadosEliminados?: (duplicados: PreguntaDuplicadaDescartada[]) => void }
+): ExamenCompleto | null {
   if (!txt || txt.trim().length < 20) return null;
 
   // Normalizar saltos de línea preservando el documento original
@@ -2458,24 +2573,17 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
       break;
     }
 
-    // ¿Es una pregunta numerada seguida de opciones A/B/C/D?
+    // ¿Es una pregunta numerada seguida en líneas posteriores por opciones al inicio de línea (A/B/C/D)?
     const cand = detectarCandidatoInicioPregunta(l, null, false);
     if (cand) {
-      let resto = cand.restoTexto;
-      const tieneOpcionesMismaLinea =
-        /(?:^|[\s\,\;\.\—]+)[\*\_\s]*[\(\[]?\s*[aA]\s*[\)\]\.\-\:]+\s+/.test(resto) &&
-        /(?:^|[\s\,\;\.\—]+)[\*\_\s]*[\(\[]?\s*[bB]\s*[\)\]\.\-\:]+\s+/.test(resto);
-
-      let tieneOpcionesCerca = tieneOpcionesMismaLinea;
-      if (!tieneOpcionesCerca) {
-        for (let j = i + 1; j < Math.min(lineasLimpias.length, i + 15); j++) {
-          const lj = lineasLimpias[j];
-          if (parsearOpcionesDeLinea(lj).length > 0) {
-            tieneOpcionesCerca = true;
-            break;
-          }
-          if (detectarCandidatoInicioPregunta(lj, null, false)) break;
+      let tieneOpcionesCerca = false;
+      for (let j = i + 1; j < Math.min(lineasLimpias.length, i + 15); j++) {
+        const lj = lineasLimpias[j];
+        if (parsearOpcionesDeLinea(lj).length > 0) {
+          tieneOpcionesCerca = true;
+          break;
         }
+        if (detectarCandidatoInicioPregunta(lj, null, false)) break;
       }
 
       if (tieneOpcionesCerca) {
@@ -2561,11 +2669,14 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
   const tieneTextoLargoInicial = textoCuerpoBruto.length >= 120 && !esInstruccionesPrueba;
 
   const esSupuesto = tieneKeywordsSupuesto || tieneTextoLargoInicial;
-  const contextoCaso = esSupuesto && textoCuerpoBruto.length > 0 ? textoCuerpoBruto : undefined;
+  const contextoCaso =
+    esSupuesto && textoCuerpoBruto.length > 0
+      ? limpiarEtiquetasCitasResiduales(textoCuerpoBruto)
+      : undefined;
 
   let titulo = 'Examen Oficial';
   if (tituloExtraido) {
-    titulo = tituloExtraido;
+    titulo = limpiarEtiquetasCitasResiduales(tituloExtraido);
   } else if (esSupuesto) {
     titulo = 'Supuesto Práctico Oficial Importado';
   } else {
@@ -2702,11 +2813,35 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
       preguntaActual.explicacion = desglose.justificacion;
     }
 
+    // Limpiar etiquetas residuales [cite:...] en todos los campos de texto antes de construir la pregunta
+    const enunciadoLimpio = limpiarEtiquetasCitasResiduales(preguntaActual.enunciado);
+    const explicacionLimpia = preguntaActual.explicacion
+      ? limpiarEtiquetasCitasResiduales(preguntaActual.explicacion)
+      : undefined;
+    reglaMnemotecnicaFinal = reglaMnemotecnicaFinal
+      ? limpiarEtiquetasCitasResiduales(reglaMnemotecnicaFinal) || undefined
+      : undefined;
+    ejemploPracticoFinal = ejemploPracticoFinal
+      ? limpiarEtiquetasCitasResiduales(ejemploPracticoFinal) || undefined
+      : undefined;
+    analisisDistractoresFinal = analisisDistractoresFinal
+      ? limpiarEtiquetasCitasResiduales(analisisDistractoresFinal) || undefined
+      : undefined;
+    convocatoriasFinal = convocatoriasFinal
+      ? limpiarEtiquetasCitasResiduales(convocatoriasFinal) || undefined
+      : undefined;
+
+    preguntaActual.opciones = preguntaActual.opciones.map((o) => ({
+      ...o,
+      texto: limpiarEtiquetasCitasResiduales(o.texto),
+      explicacion: limpiarEtiquetasCitasResiduales(o.explicacion),
+    }));
+
     if (sol) {
       preguntaActual.opciones.forEach((o) => {
         o.esCorrecta = o.id === sol;
-        if (o.esCorrecta && preguntaActual?.explicacion && !o.explicacion) {
-          o.explicacion = preguntaActual.explicacion;
+        if (o.esCorrecta && explicacionLimpia && !o.explicacion) {
+          o.explicacion = explicacionLimpia;
         }
       });
     } else {
@@ -2720,9 +2855,10 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
     }
 
     const justificacionLegal = detectarFundamentacionLegal(
-      preguntaActual.enunciado,
+      enunciadoLimpio,
       contextoCaso,
-      preguntaActual.explicacion
+      explicacionLimpia,
+      titulo
     );
 
     const esAnuladaDefinitiva =
@@ -2741,12 +2877,20 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
     preguntas.push({
       id: preguntaActual.id,
       numeroReserva: preguntaActual.numeroReserva,
-      enunciado: preguntaActual.enunciado.trim(),
+      enunciado: enunciadoLimpio,
       opciones: preguntaActual.opciones,
       esReserva: esRes,
       esAnulada: esAnuladaDefinitiva,
+      leyesRelacionadas:
+        justificacionLegal.leyesRelacionadas.length > 0
+          ? justificacionLegal.leyesRelacionadas
+          : undefined,
       justificacionLegal: {
-        ...justificacionLegal,
+        norma: justificacionLegal.norma,
+        articulo: justificacionLegal.articulo,
+        codigoBOE: justificacionLegal.codigoBOE,
+        urlBOE: justificacionLegal.urlBOE,
+        fundamento: justificacionLegal.fundamento,
         ejemploPractico: ejemploPracticoFinal,
       },
       ejemploPractico: ejemploPracticoFinal,
@@ -2839,21 +2983,15 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
     // Detectar si la línea es un inicio de nueva pregunta (ordinaria o de reserva)
     const candPreg = detectarCandidatoInicioPregunta(linea, preguntaActual, enSeccionReserva);
     if (candPreg) {
-      let resto = candPreg.restoTexto;
+      const resto = candPreg.restoTexto;
 
-      const tieneOpcionesMismaLinea =
-        /(?:^|[\s\,\;\.\—]+)[\*\_\s]*[\(\[]?\s*[aA]\s*[\)\]\.\-\:]+\s+/.test(resto) &&
-        /(?:^|[\s\,\;\.\—]+)[\*\_\s]*[\(\[]?\s*[bB]\s*[\)\]\.\-\:]+\s+/.test(resto);
-
-      let esPreguntaReal = tieneOpcionesMismaLinea;
-      if (!esPreguntaReal) {
-        for (let j = i + 1; j < Math.min(finPreguntas, i + 15); j++) {
-          if (parsearOpcionesDeLinea(lineasLimpias[j]).length > 0) {
-            esPreguntaReal = true;
-            break;
-          }
-          if (detectarCandidatoInicioPregunta(lineasLimpias[j], null, enSeccionReserva)) break;
+      let esPreguntaReal = false;
+      for (let j = i + 1; j < Math.min(finPreguntas, i + 15); j++) {
+        if (parsearOpcionesDeLinea(lineasLimpias[j]).length > 0) {
+          esPreguntaReal = true;
+          break;
         }
+        if (detectarCandidatoInicioPregunta(lineasLimpias[j], null, enSeccionReserva)) break;
       }
 
       if (esPreguntaReal) {
@@ -2876,31 +3014,14 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
             ? (finalNumReserva ? anuladasReserva.has(finalNumReserva) : false) || anuladasReserva.has(finalId)
             : anuladasOrdinarias.has(finalId));
 
-        let enunciadoFinal = resto;
-        let opcionesInline: OpcionDetectada[] = [];
-
-        if (tieneOpcionesMismaLinea) {
-          const idxA = resto.search(/(?:^|[\s\,\;\.\—]+)[\*\_\s]*[\(\[]?\s*[aA]\s*[\)\]\.\-\:]+\s+/);
-          if (idxA !== -1) {
-            enunciadoFinal = resto.substring(0, idxA).trim();
-            opcionesInline = parsearOpcionesDeLinea(resto.substring(idxA).trim());
-          }
-        }
-
         preguntaActual = {
           id: finalId,
           numeroReserva: finalNumReserva,
-          enunciado: enunciadoFinal,
+          enunciado: resto,
           esReserva,
           esAnulada,
           opciones: [],
         };
-
-        if (opcionesInline.length > 0) {
-          for (const opc of opcionesInline) {
-            agregarOpcionAPregunta(opc.letra, opc.texto, resto);
-          }
-        }
         continue;
       }
     }
@@ -2984,11 +3105,20 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
       continue;
     }
 
-    // Detectar opciones: individuales o agrupadas en la línea (ej: "a) ... b) ... c) ... d) ...")
+    // Detectar opciones estrictamente al inicio de nueva línea (protegiendo continuaciones tipo "a) y b) son correctas")
     const opcionesEnLinea = parsearOpcionesDeLinea(linea);
     if (opcionesEnLinea.length > 0 && preguntaActual && !enDistractoresInline) {
-      for (const opc of opcionesEnLinea) {
-        agregarOpcionAPregunta(opc.letra, opc.texto, linea);
+      const opcDetectada = opcionesEnLinea[0];
+      const yaExisteEsaLetra = preguntaActual.opciones.some((o) => o.id === opcDetectada.letra);
+      const esContinuacionCombinada =
+        yaExisteEsaLetra &&
+        preguntaActual.opciones.length > 0 &&
+        /^[a-d]\)\s*(?:y|o|,)\s*[a-d]\)/i.test(linea);
+
+      if (esContinuacionCombinada) {
+        preguntaActual.opciones[preguntaActual.opciones.length - 1].texto += ' ' + linea;
+      } else {
+        agregarOpcionAPregunta(opcDetectada.letra, opcDetectada.texto, linea);
       }
       continue;
     }
@@ -3032,11 +3162,17 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
 
   if (preguntas.length === 0) return null;
 
+  // Eliminar duplicados por enunciado normalizado dentro del mismo examen
+  const { preguntasUnicas, duplicadosEliminados } = eliminarPreguntasDuplicadasEnExamen(preguntas, true);
+  if (duplicadosEliminados.length > 0) {
+    opcionesInternas?.onDuplicadosEliminados?.(duplicadosEliminados);
+  }
+
   // Asignar numeración de reserva secuencial si se detectaron preguntas de reserva
-  const reservasDetectadas = preguntas.filter((p) => p.esReserva).length;
+  const reservasDetectadas = preguntasUnicas.filter((p) => p.esReserva).length;
   if (reservasDetectadas > 0) {
     let rNum = 1;
-    preguntas.forEach((p) => {
+    preguntasUnicas.forEach((p) => {
       if (p.esReserva) {
         if (!p.numeroReserva) {
           p.numeroReserva = rNum;
@@ -3046,64 +3182,69 @@ function parsearPreguntasDesdeTextoPlano(txt: string): ExamenCompleto | null {
     });
   }
 
-
   // Separar y ordenar: ordinarias primero y reservas después
-  const ordinarias = preguntas.filter((p) => !p.esReserva);
-  const reservas = preguntas.filter((p) => p.esReserva);
+  const ordinarias = preguntasUnicas.filter((p) => !p.esReserva);
+  const reservas = preguntasUnicas.filter((p) => p.esReserva);
   const preguntasOrdenadas = [...ordinarias, ...reservas];
 
   // Aplicar el algoritmo oficial de sustitución ordenada de preguntas anuladas por las de reserva
   const { preguntasActualizadas } = resolverSustitucionesDeReserva(preguntasOrdenadas);
 
-  // 6. Detectar temáticas y leyes aplicadas
-  const todoElTexto = `${titulo} ${contextoCaso || ''} ${preguntasActualizadas.map((p) => p.enunciado).join(' ')}`.toLowerCase();
-  const tematicas = new Set<TematicaNormativaId>();
+  // 6. Detectar temáticas y leyes aplicadas REALES (evitando arrastrar CE o LGP por palabras sueltas)
   const leyesAplicadas = new Set<string>();
+  const tematicas = new Set<TematicaNormativaId>();
+
+  // Priorizar las normas reales ya resueltas individualmente en cada pregunta
+  preguntasActualizadas.forEach((p) => {
+    if (p.justificacionLegal?.norma && !esNormaGenerica(p.justificacionLegal.norma)) {
+      leyesAplicadas.add(p.justificacionLegal.norma);
+    }
+    if (Array.isArray(p.leyesRelacionadas)) {
+      p.leyesRelacionadas.forEach((l) => {
+        if (l && !esNormaGenerica(l)) leyesAplicadas.add(l);
+      });
+    }
+  });
+
+  // Si el título cita explícitamente alguna norma, incorporarla también
+  extraerTodasLasNormasExplicitasDeTexto(titulo).forEach((n) => leyesAplicadas.add(n.norma));
+
+  const textoNormasYExamen = `${titulo} ${Array.from(leyesAplicadas).join(' ')}`.toLowerCase();
+  const todoElTexto = `${titulo} ${contextoCaso || ''} ${preguntasActualizadas.map((p) => p.enunciado).join(' ')}`.toLowerCase();
 
   if (
-    /funcionari|personal|trienio|excedencia|sanci[oó]n|trebep|364\/1995|365\/1995|emplead|provisi[oó]n|carrera|concurso/i.test(
-      todoElTexto
+    /trebep|5\/2015|364\/1995|365\/1995|iv\s+convenio|personal\s+laboral|funci[oó]n\s+p[uú]blica|empleado\s+p[uú]blico/i.test(
+      textoNormasYExamen
     )
   ) {
     tematicas.add('funcion_publica_personal');
-    leyesAplicadas.add('Real Decreto Legislativo 5/2015 (TREBEP)');
-    if (todoElTexto.includes('364/1995')) leyesAplicadas.add('Real Decreto 364/1995');
-    if (todoElTexto.includes('365/1995')) leyesAplicadas.add('Real Decreto 365/1995');
   }
 
-  if (/presupuest|gasto|cr[eé]dito|lgp|47\/2003|contabilidad|hacienda/i.test(todoElTexto)) {
+  if (/47\/2003|general\s+presupuestaria|2\/2012|estabilidad\s+presupuestaria|\blgp\b|\bloepsf\b/i.test(textoNormasYExamen)) {
     tematicas.add('presupuestos_hacienda');
-    leyesAplicadas.add('Ley 47/2003, General Presupuestaria');
   }
 
-  if (/contrat|licitaci[oó]n|pliego|adjudicaci[oó]n|9\/2017|lcsp/i.test(todoElTexto)) {
+  if (/9\/2017|contratos\s+del\s+sector\s+p[uú]blico|\blcsp\b/i.test(textoNormasYExamen)) {
     tematicas.add('contratos_sector_publico');
-    leyesAplicadas.add('Ley 9/2017, de Contratos del Sector Público');
   }
 
-  if (/datos|lopdgdd|3\/2018|transparencia|19\/2013|acceso\s+a\s+la\s+informaci[oó]n/i.test(todoElTexto)) {
+  if (/3\/2018|lopdgdd|protecci[oó]n\s+de\s+datos|19\/2013|transparencia/i.test(textoNormasYExamen)) {
     tematicas.add('transparencia_datos');
-    if (todoElTexto.includes('3/2018') || todoElTexto.includes('lopdgdd')) {
-      leyesAplicadas.add('Ley Orgánica 3/2018 (LOPDGDD)');
-    }
   }
 
-  if (/constituci[oó]n|corona|cortes\s+generales|gobierno|ministerio|senado|congreso/i.test(todoElTexto)) {
+  if (/constituci[oó]n\s+espa[ñn]ola|50\/1997|ley\s+del\s+gobierno|cortes\s+generales|tribunal\s+constitucional/i.test(textoNormasYExamen)) {
     tematicas.add('constitucion_organizacion');
-    leyesAplicadas.add('Constitución Española de 1978');
+  }
+
+  if (/40\/2015|r[eé]gimen\s+jur[ií]dico\s+del\s+sector\s+p[uú]blico|\blrjsp\b/i.test(textoNormasYExamen)) {
+    tematicas.add('regimen_sector_publico');
   }
 
   if (
-    /procedimiento|recurso|acto\s+administrativo|silencio|notificaci[oó]n|39\/2015/i.test(todoElTexto) ||
+    /39\/2015|procedimiento\s+administrativo|\blpac/i.test(textoNormasYExamen) ||
     tematicas.size === 0
   ) {
     tematicas.add('procedimiento_administrativo');
-    leyesAplicadas.add('Ley 39/2015 (LPACAP)');
-  }
-
-  if (/40\/2015|r[eé]gimen\s+jur[ií]dico\s+del\s+sector\s+p[uú]blico/i.test(todoElTexto)) {
-    tematicas.add('regimen_sector_publico');
-    leyesAplicadas.add('Ley 40/2015 (LRJSP)');
   }
 
   const ambito: 'AGE' | 'CAM' = /comunidad\s+de\s+madrid|\bcam\b|asamblea\s+de\s+madrid/i.test(todoElTexto)
@@ -3141,6 +3282,8 @@ export interface AuditoriaExamenImportado {
   categoriaSugerida: CategoriaExamen;
   ambitoDetectado: ConvocatoriaAmbito;
   tienePlantilla: boolean;
+  alertasOpcionesIncompletas: InconsistenciaOpcionPregunta[];
+  duplicadosEliminadosCount: number;
 }
 
 /**
@@ -3151,7 +3294,14 @@ export function auditarExamenDesdeTexto(
   rawText: string,
   opciones?: OpcionesParseoExamen
 ): AuditoriaExamenImportado {
-  const res = parsearTextoOArchivoJSON(rawText, opciones);
+  let duplicadosEliminadosCount = 0;
+  const res = parsearTextoOArchivoJSON(rawText, {
+    ...opciones,
+    onDuplicadosEliminados: (duplicados) => {
+      duplicadosEliminadosCount += duplicados.length;
+      opciones?.onDuplicadosEliminados?.(duplicados);
+    },
+  });
   const examen = Array.isArray(res) ? res[0] : res;
 
   // Extraer información de plantilla
@@ -3180,6 +3330,7 @@ export function auditarExamenDesdeTexto(
   const porcentaje = totalP > 0 ? Math.round((preguntasEmparejadas / totalP) * 100) : 0;
   const ordinarias = examen.preguntas.filter((p) => !p.esReserva).length;
   const reservas = examen.preguntas.filter((p) => p.esReserva).length;
+  const alertasOpcionesIncompletas = validarOpcionesIncompletasExamen(examen.preguntas);
 
   return {
     examen,
@@ -3193,6 +3344,8 @@ export function auditarExamenDesdeTexto(
     categoriaSugerida: examen.categoria || deducirCategoriaExamen(examen.tipo, examen.origen),
     ambitoDetectado: examen.ambito,
     tienePlantilla: totalClaves > 0,
+    alertasOpcionesIncompletas,
+    duplicadosEliminadosCount,
   };
 }
 

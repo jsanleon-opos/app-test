@@ -53,6 +53,7 @@ import {
   leerSubtemasBibliotecaDeLocalStorage,
   guardarSubtemasBibliotecaEnLocalStorage,
   calcularResultadoExamenConReservas,
+  validarOpcionesIncompletasExamen,
 } from './utils/jsonExamHelper';
 import {
   eliminarDeIndexedDB,
@@ -689,10 +690,28 @@ export default function App() {
           setSubtemasBiblioteca(leerSubtemasBibliotecaDeLocalStorage());
         } catch (_) {}
 
-        mostrarToast(
-          `¡Importación completada en IndexedDB! ${countBanco} exámenes añadidos al Banco y ${countHistorial} pruebas registradas en el Historial.`,
-          'exito'
-        );
+        const preguntasIncompletasDetectadas: string[] = [];
+        lista.forEach((exRaw) => {
+          const alertas = validarOpcionesIncompletasExamen(exRaw.preguntas || []);
+          alertas.forEach((a) => {
+            const label = a.esReserva ? `R${a.numeroReserva || a.preguntaId}` : `#${a.preguntaId}`;
+            if (!preguntasIncompletasDetectadas.includes(label)) {
+              preguntasIncompletasDetectadas.push(label);
+            }
+          });
+        });
+
+        if (preguntasIncompletasDetectadas.length > 0) {
+          mostrarToast(
+            `Importación completada (${countBanco} al Banco, ${countHistorial} al Historial). Aviso: se detectaron opciones incompletas o truncadas en las preguntas ${preguntasIncompletasDetectadas.join(', ')}.`,
+            'error'
+          );
+        } else {
+          mostrarToast(
+            `¡Importación completada en IndexedDB! ${countBanco} exámenes añadidos al Banco y ${countHistorial} pruebas registradas en el Historial.`,
+            'exito'
+          );
+        }
       })
       .catch((err: any) => {
         mostrarToast(
