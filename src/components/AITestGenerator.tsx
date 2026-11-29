@@ -4828,7 +4828,15 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                             <div className="p-2 sm:p-2.5 rounded-lg bg-white/95 dark:bg-slate-900/90 border border-amber-200 dark:border-amber-800/60 leading-relaxed font-serif italic relative shadow-2xs">
                               <span className="text-xl text-amber-400 dark:text-amber-600 font-serif leading-none absolute -top-1 left-1 select-none">“</span>
                               <p className={`pl-4 font-medium whitespace-pre-line max-h-24 overflow-y-auto pr-1 scrollbar-thin ${fontArgumentacion}`}>
-                                {argumentacionLegal ? renderizarTextoConEnlacesBOE(argumentacionLegal) : 'Sin fundamentación legal especificada.'}
+                                {argumentacionLegal
+                                  ? renderizarTextoConEnlacesBOE(argumentacionLegal, {
+                                      norma,
+                                      articulo,
+                                      urlBOE: preg.justificacionLegal?.urlBOE,
+                                      textoRespaldo: preg.enunciado,
+                                      mostrarEnlaceArticuloSiFalta: true,
+                                    })
+                                  : 'Sin fundamentación legal especificada.'}
                               </p>
                             </div>
 
@@ -4880,7 +4888,12 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                             <div className="p-2 sm:p-2.5 rounded-lg bg-white/95 dark:bg-slate-900/90 border border-sky-200 dark:border-sky-800/60 leading-relaxed relative shadow-2xs">
                               <p className={`whitespace-pre-line font-sans font-normal max-h-20 overflow-y-auto pr-1 scrollbar-thin ${fontEjemplo}`}>
                                 {ejemploPractico ? (
-                                  renderizarTextoConEnlacesBOE(ejemploPractico)
+                                  renderizarTextoConEnlacesBOE(ejemploPractico, {
+                                    norma,
+                                    articulo,
+                                    urlBOE: preg.justificacionLegal?.urlBOE,
+                                    textoRespaldo: preg.enunciado,
+                                  })
                                 ) : (
                                   <span className="italic text-slate-400 dark:text-slate-500 text-[13px]">
                                     En este supuesto, la aplicación directa de{' '}

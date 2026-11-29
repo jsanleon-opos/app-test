@@ -2908,7 +2908,9 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                 <div className="flex items-center gap-2">
                   <a
                     href={obtenerUrlBOEParaNorma(
-                      obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo)
+                      obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo),
+                      preguntaEnModal.justificacionLegal?.articulo,
+                      preguntaEnModal.justificacionLegal?.urlBOE
                     )}
                     target="_blank"
                     rel="noreferrer"
@@ -2977,14 +2979,42 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
 
                 <div className="lg:col-span-6 space-y-4">
                   <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2">
-                    <span className="text-xs font-mono font-black uppercase text-amber-900 dark:text-amber-300 block">
-                      1. ARGUMENTACIÓN LEGAL Y FUNDAMENTACIÓN BOE
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-mono font-black uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                        <i className="fa-solid fa-scale-balanced text-amber-600 dark:text-amber-400"></i>
+                        <span>1. ARGUMENTACIÓN LEGAL Y FUNDAMENTACIÓN BOE</span>
+                      </span>
+                      <a
+                        href={obtenerUrlBOEParaNorma(
+                          obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo),
+                          preguntaEnModal.justificacionLegal?.articulo,
+                          preguntaEnModal.justificacionLegal?.urlBOE
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[11px] font-mono font-bold flex items-center gap-1 transition-colors"
+                      >
+                        <span>
+                          {obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo)}
+                          {preguntaEnModal.justificacionLegal?.articulo
+                            ? ` · ${preguntaEnModal.justificacionLegal.articulo}`
+                            : ''}
+                        </span>
+                        <i className="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
+                      </a>
+                    </div>
                     <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed italic">
                       {renderizarTextoConEnlacesBOE(
                         preguntaEnModal.justificacionLegal?.fundamento ||
                           opcCorrectaModal?.texto ||
-                          'Fundamento verificado con la normativa oficial.'
+                          'Fundamento verificado con la normativa oficial.',
+                        {
+                          norma: obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo),
+                          articulo: preguntaEnModal.justificacionLegal?.articulo,
+                          urlBOE: preguntaEnModal.justificacionLegal?.urlBOE,
+                          textoRespaldo: preguntaEnModal.enunciado,
+                          mostrarEnlaceArticuloSiFalta: true,
+                        }
                       )}
                     </p>
                     <GestorRecursosArgumentacionPregunta

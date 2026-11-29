@@ -1154,7 +1154,8 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                   <a
                     href={obtenerUrlBOEParaNorma(
                       obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
-                      preguntaEnModal.justificacionLegal?.articulo
+                      preguntaEnModal.justificacionLegal?.articulo,
+                      preguntaEnModal.justificacionLegal?.urlBOE
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -1299,7 +1300,8 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                       <a
                         href={obtenerUrlBOEParaNorma(
                           obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
-                          preguntaEnModal.justificacionLegal?.articulo
+                          preguntaEnModal.justificacionLegal?.articulo,
+                          preguntaEnModal.justificacionLegal?.urlBOE
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -1315,7 +1317,14 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                     <p className="text-[14px] italic text-slate-800 dark:text-slate-200 leading-relaxed bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-amber-200/80 dark:border-amber-800/60">
                       {renderizarTextoConEnlacesBOE(
                         preguntaEnModal.justificacionLegal?.fundamento ||
-                          'Precepto oficial aplicable conforme a la literalidad de la norma publicada en el Boletín Oficial del Estado.'
+                          'Precepto oficial aplicable conforme a la literalidad de la norma publicada en el Boletín Oficial del Estado.',
+                        {
+                          norma: obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
+                          articulo: preguntaEnModal.justificacionLegal?.articulo,
+                          urlBOE: preguntaEnModal.justificacionLegal?.urlBOE,
+                          textoRespaldo: preguntaEnModal.enunciado,
+                          mostrarEnlaceArticuloSiFalta: true,
+                        }
                       )}
                     </p>
                     <GestorRecursosArgumentacionPregunta
@@ -1354,7 +1363,13 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                     <p className="text-[13.5px] text-slate-700 dark:text-slate-200 leading-snug bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-sky-100 dark:border-sky-900">
                       {renderizarTextoConEnlacesBOE(
                         preguntaEnModal.ejemploPractico ||
-                          'En la tramitación ordinaria ante el órgano competente, el funcionario auxiliar verifica el cumplimiento estricto del plazo y competencia fijados en este precepto antes de dictar o notificar la resolución.'
+                          'En la tramitación ordinaria ante el órgano competente, el funcionario auxiliar verifica el cumplimiento estricto del plazo y competencia fijados en este precepto antes de dictar o notificar la resolución.',
+                        {
+                          norma: obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
+                          articulo: preguntaEnModal.justificacionLegal?.articulo,
+                          urlBOE: preguntaEnModal.justificacionLegal?.urlBOE,
+                          textoRespaldo: preguntaEnModal.enunciado,
+                        }
                       )}
                     </p>
                   </div>
@@ -1368,7 +1383,13 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                     <p className="text-[13px] text-slate-700 dark:text-slate-200 leading-snug bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-rose-100 dark:border-rose-900">
                       {renderizarTextoConEnlacesBOE(
                         preguntaEnModal.analisisDistractores ||
-                          'Las opciones marcadas con ✗ alteran plazos, órganos competentes o el sentido del silencio/recurso respecto a la redacción literal del artículo en el BOE.'
+                          'Las opciones marcadas con ✗ alteran plazos, órganos competentes o el sentido del silencio/recurso respecto a la redacción literal del artículo en el BOE.',
+                        {
+                          norma: obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
+                          articulo: preguntaEnModal.justificacionLegal?.articulo,
+                          urlBOE: preguntaEnModal.justificacionLegal?.urlBOE,
+                          textoRespaldo: preguntaEnModal.enunciado,
+                        }
                       )}
                     </p>
                   </div>
