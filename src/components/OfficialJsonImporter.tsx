@@ -18,9 +18,9 @@ import {
   esArchivoCopiaSeguridadIntegral,
   validarOpcionesIncompletasExamen,
   limpiarEtiquetasCitasResiduales,
+  guardarArchivoConSelectorCarpeta,
 } from '../utils/jsonExamHelper';
 import {
-  descargarBlobConObjectURL,
   leerArchivoTextoOGzip,
 } from '../utils/backupCompression';
 import { SelectorLeyesEInformaticaModal } from './SelectorLeyesEInformaticaModal';
@@ -706,8 +706,13 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
 
   const descargarPlantilla = () => {
     const jsonCompacto = JSON.stringify(PLANTILLA_JSON_EJEMPLO);
-    const blob = new Blob([jsonCompacto], { type: 'application/json;charset=utf-8' });
-    descargarBlobConObjectURL(blob, 'plantilla_examen_oficial.json');
+    void guardarArchivoConSelectorCarpeta(
+      jsonCompacto,
+      'plantilla_examen_oficial.json',
+      'application/json',
+      '.json',
+      'Plantilla de Examen Oficial en JSON'
+    );
   };
 
   // Unificar exámenes precargados con los guardados/importados (excluyendo los expresamente eliminados por el usuario)

@@ -17,6 +17,7 @@ import { ProgresoTematicoDiarioWidget } from './components/ProgresoTematicoDiari
 import { SeccionTestPreguntasFalladas } from './components/SeccionTestPreguntasFalladas';
 import { SelectorLeyesEInformaticaModal } from './components/SelectorLeyesEInformaticaModal';
 import { ExportarExamenPdfModal } from './components/ExportarExamenPdfModal';
+import { ExportarJsonDialogModal } from './components/ExportarJsonDialogModal';
 import { GestorCopiasSeguridadModal } from './components/GestorCopiasSeguridadModal';
 import {
   CATEGORIAS_TEMARIO_PROGRESO,
@@ -3400,6 +3401,9 @@ export default function App() {
         onNotificarDescarga={(mensaje) => mostrarToast(mensaje, 'exito')}
         onClose={() => setExamenParaExportarPDF(null)}
       />
+
+      {/* MODAL GLOBAL DE EXPORTACIÓN DE TEST EN JSON (CARPETA POR DEFECTO + SELECCIÓN DE CARPETA Y NOMBRE) */}
+      <ExportarJsonDialogModal onNotificar={(mensaje) => mostrarToast(mensaje, 'exito')} />
 
       {/* MODAL DE VERSIÓN 3.8 Y ÚLTIMOS CAMBIOS */}
       {mostrarModalVersion && (

@@ -43,7 +43,10 @@ import {
   limpiarPropiedadesRedundantes,
   soportaCompresionGzipNativa,
 } from './backupCompression';
-import { guardarArchivosSegunPreferenciaCarpeta } from './exportFolderManager';
+import {
+  guardarArchivoJsonConDialogoCarpetaYNombre,
+  guardarArchivosSegunPreferenciaCarpeta,
+} from './exportFolderManager';
 
 const STORAGE_KEY_RECURSOS_ARGUMENTACION = 'c1_recursos_argumentacion_preguntas';
 const STORAGE_KEY_BIBLIOTECA_DOCUMENTOS = 'c1_biblioteca_documentos';
@@ -3354,22 +3357,59 @@ export function auditarExamenDesdeTexto(
  */
 
 /**
- * Guarda un archivo en el dispositivo del usuario permitiendo elegir en qué carpeta
- * guardarlo mediante File System Access API (showSaveFilePicker).
- * Si el navegador no dispone de esta API (o en caso de error no abortivo),
- * recurre limpiamente a la descarga mediante enlace estándar <a download>.
+ * Genera un nombre de archivo JSON descriptivo y único (con fecha y hora local)
+ * para evitar colisiones y sobrescrituras accidentales entre tests guardados el mismo día.
+ */
+function generarMarcaTemporalNombreArchivo(): string {
+  const ahora = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${ahora.getFullYear()}-${pad(ahora.getMonth() + 1)}-${pad(ahora.getDate())}_${pad(
+    ahora.getHours()
+  )}-${pad(ahora.getMinutes())}-${pad(ahora.getSeconds())}`;
+}
+
+export function generarNombreSugeridoTestJSON(titulo: string = 'Examen'): string {
+  const limpio = (titulo || 'Examen')
+    .normalize('NFC')
+    .replace(/[^a-zA-Z0-9_\-\u00C0-\u017F ]/g, ' ')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .substring(0, 90) || 'Examen';
+
+  return `Test_C1_${limpio}_${generarMarcaTemporalNombreArchivo()}.json`;
+}
+
+/**
+ * Guarda un archivo en el dispositivo del usuario.
+ * - Para archivos JSON: se dirige automáticamente a la carpeta de guardado por defecto
+ *   y permite seleccionar carpeta y editar el nombre del archivo sin sobrescribir tests previos.
+ * - Para otros formatos: respeta la preferencia de carpeta configurada con fallback limpio a Blob.
  */
 export async function guardarArchivoConSelectorCarpeta(
   dataString: string,
   nombreSugerido: string,
   mimeType: string = 'application/json',
-  _extension: string = '.json'
+  _extension: string = '.json',
+  tituloMostrar?: string
 ): Promise<boolean> {
   // Validar integridad sintáctica antes de disparar cualquier descarga JSON
-  if (mimeType.includes('json')) {
+  const esJson = mimeType.includes('json') || /\.json$/i.test(nombreSugerido);
+  if (esJson) {
     JSON.parse(dataString);
   }
   const blob = new Blob([dataString], { type: `${mimeType};charset=utf-8` });
+
+  if (esJson) {
+    const resultadoJson = await guardarArchivoJsonConDialogoCarpetaYNombre(blob, nombreSugerido, {
+      tituloMostrar,
+      descripcionTipo: 'Archivo de Test en formato JSON',
+    });
+    if (resultadoJson.cancelado) return false;
+    return resultadoJson.ok;
+  }
+
   const resultado = await guardarArchivosSegunPreferenciaCarpeta([
     { blob, nombreArchivo: nombreSugerido, mimeType },
   ]);
@@ -3448,12 +3488,15 @@ export async function exportarExamenAJSON(
 
   const payloadCompacto = limpiarPropiedadesRedundantes(payloadExportacion);
   const dataString = JSON.stringify(payloadCompacto);
-  const safeTitle = (examen.titulo || 'Examen')
-    .replace(/[^a-zA-Z0-9_\u00C0-\u017F]/g, '_')
-    .substring(0, 35);
-  const nombreSugerido = `Test_C1_${safeTitle}_${new Date().toISOString().split('T')[0]}.json`;
+  const nombreSugerido = generarNombreSugeridoTestJSON(examen.titulo || 'Examen');
 
-  return await guardarArchivoConSelectorCarpeta(dataString, nombreSugerido, 'application/json', '.json');
+  return await guardarArchivoConSelectorCarpeta(
+    dataString,
+    nombreSugerido,
+    'application/json',
+    '.json',
+    examen.titulo || 'Test C1'
+  );
 }
 
 /**
@@ -3490,8 +3533,14 @@ export async function exportarBibliotecaAJSON(
   }));
 
   const dataString = JSON.stringify(limpiarPropiedadesRedundantes(examenesEnriquecidos));
-  const nombreSugerido = `Biblioteca_Examenes_C1_${new Date().toISOString().split('T')[0]}.json`;
-  return await guardarArchivoConSelectorCarpeta(dataString, nombreSugerido, 'application/json', '.json');
+  const nombreSugerido = `Biblioteca_Examenes_C1_${generarMarcaTemporalNombreArchivo()}.json`;
+  return await guardarArchivoConSelectorCarpeta(
+    dataString,
+    nombreSugerido,
+    'application/json',
+    '.json',
+    `Biblioteca completa (${examenes.length} exámenes)`
+  );
 }
 
 export type ModalidadExportacionCopia = 'completa' | 'solo_progreso' | 'seleccion_examenes';

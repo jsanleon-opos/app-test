@@ -83,6 +83,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
   const [segundosTranscurridos, setSegundosTranscurridos] = useState<number>(0);
   const [testFinalizado, setTestFinalizado] = useState<boolean>(false);
   const [mostrarConfirmarEvaluacion, setMostrarConfirmarEvaluacion] = useState<boolean>(false);
+  const [mostrarConfirmarCierre, setMostrarConfirmarCierre] = useState<boolean>(false);
   const [preguntaModalJustificacion, setPreguntaModalJustificacion] = useState<number | null>(null);
   const [preguntaParaSelectorLeyes, setPreguntaParaSelectorLeyes] = useState<PreguntaExamen | null>(null);
 
@@ -357,6 +358,31 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
     setMostrarConfirmarEvaluacion(true);
   };
 
+  const ejecutarCierreTestFalladas = () => {
+    setMostrarConfirmarCierre(false);
+    setMostrarConfirmarEvaluacion(false);
+    setPreguntaModalJustificacion(null);
+    if (modoLectura && onToggleModoLectura) {
+      onToggleModoLectura(false);
+    }
+    setTestActivo(null);
+    setMetadatosFallosTest([]);
+    setRespuestasUsuario({});
+    setPreguntasDudosas(new Set());
+    setIndicePreguntaActual(0);
+    setSegundosTranscurridos(0);
+    setTestFinalizado(false);
+  };
+
+  const solicitarCerrarTestFalladas = () => {
+    if (!testActivo) return;
+    if (!testFinalizado && Object.keys(respuestasUsuario).length > 0) {
+      setMostrarConfirmarCierre(true);
+      return;
+    }
+    ejecutarCierreTestFalladas();
+  };
+
   // Finalizar test y guardar exclusivamente en Historial (nunca en Banco de Exámenes)
   const handleFinalizarYEvaluarTest = () => {
     if (!testActivo || testFinalizado) return;
@@ -572,6 +598,16 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                   <span>Salir Modo Lectura</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={solicitarCerrarTestFalladas}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-slate-700 dark:text-slate-200 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-300 dark:border-slate-600 hover:border-rose-300 dark:hover:border-rose-700 text-xs font-black transition-all cursor-pointer flex items-center gap-1.5"
+                title="Cerrar este test de preguntas falladas y volver a la configuración"
+              >
+                <i className="fa-solid fa-xmark text-[11px]"></i>
+                <span>Cerrar</span>
+              </button>
             </div>
           </div>
         )}
@@ -655,16 +691,23 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (modoLectura && onToggleModoLectura) onToggleModoLectura(false);
-                      setTestActivo(null);
-                    }}
+                    onClick={ejecutarCierreTestFalladas}
                     className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all cursor-pointer"
                   >
                     Configurar Otro Test
                   </button>
                 </div>
               )}
+
+              <button
+                type="button"
+                onClick={solicitarCerrarTestFalladas}
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 border border-slate-300 dark:border-slate-600 hover:border-rose-300 dark:hover:border-rose-700 text-slate-700 dark:text-slate-200 hover:text-rose-700 dark:hover:text-rose-300 text-xs font-black shadow-2xs transition-all flex items-center gap-1.5 cursor-pointer"
+                title="Cerrar este test de preguntas falladas y volver al panel de falladas"
+              >
+                <i className="fa-solid fa-xmark"></i>
+                <span>Cerrar</span>
+              </button>
             </div>
           </div>
         )}
@@ -1473,6 +1516,44 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
             onConfirmarEvaluar={handleFinalizarYEvaluarTest}
             onIrAPregunta={(idx) => setIndicePreguntaActual(idx)}
           />
+        )}
+
+        {/* MODAL DE CONFIRMACIÓN AL CERRAR UN TEST DE FALLADAS EN CURSO */}
+        {mostrarConfirmarCierre && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+            <div className="bg-white dark:bg-slate-900 border-2 border-rose-300 dark:border-rose-800 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center text-lg shrink-0">
+                  <i className="fa-solid fa-triangle-exclamation"></i>
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    ¿Cerrar el test de preguntas falladas?
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Llevas <strong>{totalContestadas} de {testActivo.preguntas.length}</strong> preguntas contestadas sin evaluar. Si cierras ahora volverás al generador de falladas sin guardar este intento en el historial.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setMostrarConfirmarCierre(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Seguir en el test
+                </button>
+                <button
+                  type="button"
+                  onClick={ejecutarCierreTestFalladas}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer transition-colors flex items-center gap-1.5"
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                  <span>Cerrar test</span>
+                </button>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     );

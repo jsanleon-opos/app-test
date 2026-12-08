@@ -930,10 +930,10 @@ export function renderizarTextoConEnlacesBOE(
   let seRenderizoEnlaceArticulo = false;
 
   const claseEnlaceArticulo =
-    'inline font-bold text-amber-800 dark:text-amber-300 underline decoration-amber-500 dark:decoration-amber-400 underline-offset-2 hover:text-amber-950 dark:hover:text-amber-100 hover:bg-amber-100/80 dark:hover:bg-amber-900/50 rounded-xs px-0.5 transition-colors cursor-pointer';
+    'inline not-italic font-sans font-bold text-[0.92em] px-1.5 py-0.5 mx-0.5 rounded-md bg-amber-100/90 dark:bg-amber-900/55 text-amber-950 dark:text-amber-100 border border-amber-300/90 dark:border-amber-600/80 shadow-2xs hover:bg-amber-200 dark:hover:bg-amber-800/80 hover:border-amber-500 dark:hover:border-amber-400 hover:text-amber-950 dark:hover:text-white transition-all cursor-pointer box-decoration-clone';
 
   const claseEnlaceLey =
-    'inline font-bold text-amber-800 dark:text-amber-300 underline decoration-amber-400 dark:decoration-amber-500 underline-offset-2 hover:text-amber-950 dark:hover:text-amber-100 hover:decoration-2 transition-colors cursor-pointer';
+    'inline not-italic font-sans font-bold text-[0.92em] px-1.5 py-0.5 mx-0.5 rounded-md bg-sky-100/85 dark:bg-sky-950/70 text-sky-950 dark:text-sky-100 border border-sky-300/90 dark:border-sky-700/80 shadow-2xs hover:bg-sky-200/90 dark:hover:bg-sky-900/80 hover:border-sky-500 dark:hover:border-sky-400 transition-all cursor-pointer box-decoration-clone';
 
   const crearEnlaceBOE = (
     etiqueta: string,
@@ -949,8 +949,23 @@ export function renderizarTextoConEnlacesBOE(
       className={esArticulo ? claseEnlaceArticulo : claseEnlaceLey}
       title={titulo}
     >
+      <i
+        className={
+          esArticulo
+            ? 'fa-solid fa-section text-[10px] text-amber-700 dark:text-amber-300 mr-1'
+            : 'fa-solid fa-landmark text-[10px] text-sky-700 dark:text-sky-300 mr-1'
+        }
+        aria-hidden="true"
+      ></i>
       {etiqueta}
-      <i className="fa-solid fa-arrow-up-right-from-square text-[8px] opacity-80 ml-0.5"></i>
+      <i
+        className={
+          esArticulo
+            ? 'fa-solid fa-arrow-up-right-from-square text-[8.5px] text-amber-700/80 dark:text-amber-300/80 ml-1'
+            : 'fa-solid fa-arrow-up-right-from-square text-[8.5px] text-sky-700/80 dark:text-sky-300/80 ml-1'
+        }
+        aria-hidden="true"
+      ></i>
     </a>
   );
 
@@ -1148,13 +1163,14 @@ export function renderizarTextoConEnlacesBOE(
           href={urlDirecta}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 ml-1.5 not-italic font-sans text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100/90 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800/80 text-amber-900 dark:text-amber-200 border border-amber-300/80 dark:border-amber-700/80 transition-colors align-baseline cursor-pointer"
+          className="inline-flex items-center gap-1.5 ml-1.5 not-italic font-sans text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100/95 hover:bg-amber-200 dark:bg-amber-900/65 dark:hover:bg-amber-800/85 text-amber-950 dark:text-amber-100 border border-amber-400/90 dark:border-amber-600/80 shadow-2xs transition-all align-baseline cursor-pointer"
           title={`Consultar ${etiquetaArt} de ${leyContexto.sigla} en la legislación consolidada del BOE`}
         >
+          <i className="fa-solid fa-book-bookmark text-[10px] text-amber-700 dark:text-amber-300" aria-hidden="true"></i>
           <span>
             {etiquetaArt} · {leyContexto.sigla} (BOE)
           </span>
-          <i className="fa-solid fa-arrow-up-right-from-square text-[8px] opacity-85"></i>
+          <i className="fa-solid fa-arrow-up-right-from-square text-[8.5px] text-amber-700/85 dark:text-amber-300/85" aria-hidden="true"></i>
         </a>
       );
     }
