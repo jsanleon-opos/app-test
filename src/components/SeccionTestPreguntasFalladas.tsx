@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ExamenCompleto, ItemAlmacenDuda, PreguntaExamen } from '../types';
 import {
   CATEGORIAS_TEMARIO_PROGRESO,
@@ -21,6 +21,17 @@ import { SelectorLeyesEInformaticaModal } from './SelectorLeyesEInformaticaModal
 import { ConfirmarEvaluacionModal } from './ConfirmarEvaluacionModal';
 import { GestorRecursosArgumentacionPregunta } from './GestorRecursosArgumentacionPregunta';
 import { calcularClasesAjusteVentanaModoLectura } from '../utils/modoLecturaFitHelper';
+import {
+  calcularConfiguracionMarcapasos,
+  calcularResumenRitmoResultados,
+  guardarPreferenciaModoMarcapasos,
+  leerPreferenciaModoMarcapasos,
+} from '../utils/marcapasosHelper';
+import {
+  BarraMarcapasosExamen,
+  ResumenRitmoResultados,
+  ToggleModoMarcapasos,
+} from './BarraMarcapasosExamen';
 
 interface SeccionTestPreguntasFalladasProps {
   historialPruebas: ExamenCompleto[];
@@ -75,7 +86,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
   const [cantidadPreguntas, setCantidadPreguntas] = useState<number | 'todas'>(15);
   const [ordenPreguntas, setOrdenPreguntas] = useState<'mas_falladas' | 'recientes' | 'aleatorio'>('mas_falladas');
   const [modalidadCorreccion, setModalidadCorreccion] = useState<'paso_a_paso' | 'final'>('paso_a_paso');
-  const [relojActivado, setRelojActivado] = useState<boolean>(true);
+  const [relojActivado, setRelojActivado] = useState<boolean>(() => leerPreferenciaModoMarcapasos());
   const [tituloPersonalizado, setTituloPersonalizado] = useState<string>('');
 
   // Estado de ejecución del test activo
@@ -85,11 +96,20 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
   const [respuestasUsuario, setRespuestasUsuario] = useState<{ [idx: number]: string }>({});
   const [preguntasDudosas, setPreguntasDudosas] = useState<Set<number>>(new Set());
   const [segundosTranscurridos, setSegundosTranscurridos] = useState<number>(0);
+  const [segundosRestantes, setSegundosRestantes] = useState<number>(0);
+  const [relojPausado, setRelojPausado] = useState<boolean>(false);
+  const [tiemposPorPregunta, setTiemposPorPregunta] = useState<Record<number, number>>({});
   const [testFinalizado, setTestFinalizado] = useState<boolean>(false);
   const [mostrarConfirmarEvaluacion, setMostrarConfirmarEvaluacion] = useState<boolean>(false);
   const [mostrarConfirmarCierre, setMostrarConfirmarCierre] = useState<boolean>(false);
   const [preguntaModalJustificacion, setPreguntaModalJustificacion] = useState<number | null>(null);
   const [preguntaParaSelectorLeyes, setPreguntaParaSelectorLeyes] = useState<PreguntaExamen | null>(null);
+  const preguntaActualIdRef = useRef<number | null>(null);
+
+  const toggleModoMarcapasosFalladas = (nuevoValor: boolean) => {
+    setRelojActivado(nuevoValor);
+    guardarPreferenciaModoMarcapasos(nuevoValor);
+  };
 
   // Aplicar categoría preseleccionada si viene desde el widget de Progreso Temático Diario
   useEffect(() => {
@@ -102,14 +122,22 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
     }
   }, [categoriaPreseleccionada, onLimpiarPreseleccion]);
 
-  // Reloj del test activo
+  // Reloj y Marcapasos del test activo (acumula tiempo por pregunta; nunca corta ni evalúa al llegar a 00:00)
   useEffect(() => {
-    if (!testActivo || testFinalizado || !relojActivado) return;
+    if (!testActivo || testFinalizado || !relojActivado || relojPausado) return;
     const timer = setInterval(() => {
       setSegundosTranscurridos((prev) => prev + 1);
+      setSegundosRestantes((prev) => (prev <= 1 ? 0 : prev - 1));
+      const currentQId = preguntaActualIdRef.current;
+      if (currentQId !== null && currentQId !== undefined) {
+        setTiemposPorPregunta((prev) => ({
+          ...prev,
+          [currentQId]: (prev[currentQId] || 0) + 1,
+        }));
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [testActivo, testFinalizado, relojActivado]);
+  }, [testActivo?.id, testFinalizado, relojActivado, relojPausado]);
 
   // Si no hay test activo y el Modo Lectura quedó encendido, restaurar vista estándar automáticamente
   useEffect(() => {
@@ -302,12 +330,17 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
       preguntas: preguntasExamen,
     };
 
+    const configMarcapasosTest = calcularConfiguracionMarcapasos('unitario', preguntasExamen.length);
+
     setMetadatosFallosTest(itemsElegidos);
     setTestActivo(nuevoExamenFalladas);
     setIndicePreguntaActual(0);
     setRespuestasUsuario({});
     setPreguntasDudosas(new Set());
     setSegundosTranscurridos(0);
+    setSegundosRestantes(configMarcapasosTest.tiempoTotalObjetivoSegundos);
+    setRelojPausado(false);
+    setTiemposPorPregunta({});
     setTestFinalizado(false);
     setPreguntaModalJustificacion(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -378,6 +411,9 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
     setPreguntasDudosas(new Set());
     setIndicePreguntaActual(0);
     setSegundosTranscurridos(0);
+    setSegundosRestantes(0);
+    setRelojPausado(false);
+    setTiemposPorPregunta({});
     setTestFinalizado(false);
   };
 
@@ -432,6 +468,18 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
       { formatoClavesEntrada: 'indice' }
     );
 
+    const configMarcapasosFinal = calcularConfiguracionMarcapasos(
+      testActivo.tipo,
+      testActivo.preguntas.length
+    );
+    const tiemposLimpiosPorId: Record<number, number> = {};
+    testActivo.preguntas.forEach((p) => {
+      const segs = tiemposPorPregunta[p.id];
+      if (typeof segs === 'number' && Number.isFinite(segs) && segs > 0) {
+        tiemposLimpiosPorId[p.id] = Math.round(segs);
+      }
+    });
+
     const examenConResultado: ExamenCompleto = {
       ...testActivo,
       soloHistorial: true,
@@ -446,6 +494,10 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
         blancos,
         respuestasUsuario: respuestasCanonicasPorId,
         fechaRealizacion: fechaAhoraISO,
+        tiempoObjetivoPorPreguntaSegundos: configMarcapasosFinal.tiempoObjetivoPorPreguntaSegundos,
+        ...(Object.keys(tiemposLimpiosPorId).length > 0
+          ? { tiemposPorPregunta: tiemposLimpiosPorId }
+          : {}),
       },
     };
 
@@ -458,12 +510,18 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
   // Si hay un test en curso o recién finalizado, mostrar la interfaz del Test Runner
   if (testActivo) {
     const preguntaActual = testActivo.preguntas[indicePreguntaActual];
+    preguntaActualIdRef.current = preguntaActual ? preguntaActual.id : null;
     const metaFalloActual = metadatosFallosTest[indicePreguntaActual];
     const respActual = respuestasUsuario[indicePreguntaActual];
     const opcionCorrectaActual = preguntaActual?.opciones.find((o) => o.esCorrecta);
     const mostrarCorreccionInmediata =
       testFinalizado || (modalidadCorreccion === 'paso_a_paso' && Boolean(respActual));
     const totalContestadas = Object.keys(respuestasUsuario).length;
+    const configMarcapasosActivo = calcularConfiguracionMarcapasos(
+      testActivo.tipo,
+      testActivo.preguntas.length
+    );
+    const segundosPreguntaActual = preguntaActual ? tiemposPorPregunta[preguntaActual.id] || 0 : 0;
 
     // Pregunta abierta en el modal de Justificación BOE (50% / 50%)
     const preguntaEnModal =
@@ -524,10 +582,23 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
               {relojActivado && (
                 <>
                   <span className="text-slate-300 dark:text-slate-600">·</span>
-                  <span className="text-xs font-mono font-black text-slate-700 dark:text-slate-200 flex items-center gap-1">
-                    <i className="fa-regular fa-clock text-indigo-500"></i>
-                    <span>{formatearTiempo(segundosTranscurridos)}</span>
-                  </span>
+                  <BarraMarcapasosExamen
+                    modoLectura
+                    segundosRestantesGlobal={segundosRestantes}
+                    tiempoTotalObjetivoSegundos={configMarcapasosActivo.tiempoTotalObjetivoSegundos}
+                    segundosTranscurridosGlobal={segundosTranscurridos}
+                    segundosPreguntaActual={segundosPreguntaActual}
+                    tiempoObjetivoPreguntaSegundos={
+                      configMarcapasosActivo.tiempoObjetivoPorPreguntaSegundos
+                    }
+                    tiempoObjetivoExactoPorPreguntaSegundos={
+                      configMarcapasosActivo.tiempoObjetivoExactoPorPreguntaSegundos
+                    }
+                    preguntasRespondidas={totalContestadas}
+                    pausado={relojPausado}
+                    finalizado={testFinalizado}
+                    onTogglePausa={() => setRelojPausado((p) => !p)}
+                  />
                 </>
               )}
             </div>
@@ -627,7 +698,8 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
 
         {/* Barra superior de control del Test de Falladas (oculta en Modo Lectura) */}
         {!modoLectura && (
-          <div className="bg-rose-50/85 dark:bg-rose-950/35 border-2 border-rose-300 dark:border-rose-800 rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
+          <div className="bg-rose-50/85 dark:bg-rose-950/35 border-2 border-rose-300 dark:border-rose-800 rounded-2xl p-4 shadow-sm space-y-2.5">
+            <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center text-base shadow-xs shrink-0">
                 <i className="fa-solid fa-rotate"></i>
@@ -648,12 +720,11 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
             </div>
 
             <div className="flex items-center gap-2.5 flex-wrap w-full lg:w-auto justify-between lg:justify-end">
-              {relojActivado && (
-                <div className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-xs font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <i className="fa-regular fa-clock text-indigo-500"></i>
-                  <span>{formatearTiempo(segundosTranscurridos)}</span>
-                </div>
-              )}
+              <ToggleModoMarcapasos
+                compacto
+                activo={relojActivado}
+                onChange={toggleModoMarcapasosFalladas}
+              />
 
               <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
                 {totalContestadas} de {testActivo.preguntas.length} contestadas
@@ -722,6 +793,26 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                 <span>Cerrar</span>
               </button>
             </div>
+            </div>
+
+            {relojActivado && (
+              <BarraMarcapasosExamen
+                segundosRestantesGlobal={segundosRestantes}
+                tiempoTotalObjetivoSegundos={configMarcapasosActivo.tiempoTotalObjetivoSegundos}
+                segundosTranscurridosGlobal={segundosTranscurridos}
+                segundosPreguntaActual={segundosPreguntaActual}
+                tiempoObjetivoPreguntaSegundos={
+                  configMarcapasosActivo.tiempoObjetivoPorPreguntaSegundos
+                }
+                tiempoObjetivoExactoPorPreguntaSegundos={
+                  configMarcapasosActivo.tiempoObjetivoExactoPorPreguntaSegundos
+                }
+                preguntasRespondidas={totalContestadas}
+                pausado={relojPausado}
+                finalizado={testFinalizado}
+                onTogglePausa={() => setRelojPausado((p) => !p)}
+              />
+            )}
           </div>
         )}
 
@@ -808,6 +899,25 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                 </span>
               </div>
             </div>
+
+            {(() => {
+              const respPorId: Record<number, string> = {};
+              testActivo.preguntas.forEach((p, idx) => {
+                const r = respuestasUsuario[idx] || testActivo.resultado?.respuestasUsuario?.[p.id];
+                if (r) respPorId[p.id] = r;
+              });
+              const resumenRitmo = calcularResumenRitmoResultados({
+                preguntas: testActivo.preguntas,
+                respuestasPorPreguntaId: respPorId,
+                tiemposPorPregunta:
+                  testActivo.resultado?.tiemposPorPregunta || tiemposPorPregunta,
+                tipo: testActivo.tipo,
+                tiempoObjetivoPorPreguntaOpcional:
+                  testActivo.resultado?.tiempoObjetivoPorPreguntaSegundos,
+                duracionSegundos: testActivo.resultado?.duracionSegundos || segundosTranscurridos,
+              });
+              return <ResumenRitmoResultados resumen={resumenRitmo} />;
+            })()}
           </div>
         )}
 
@@ -2012,23 +2122,24 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                 </div>
               </div>
 
-              {/* Activar Reloj */}
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
-                <div>
-                  <span className="text-xs font-black text-slate-800 dark:text-slate-200 block">
-                    Cronómetro de Tiempo Invertido
-                  </span>
-                  <span className="text-[10.5px] text-slate-500">
-                    Se registrará en el resumen final y en el historial
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={relojActivado}
-                  onChange={(e) => setRelojActivado(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                />
-              </div>
+              {/* Modo Marcapasos y Cronómetro */}
+              {(() => {
+                const nEstimado = Math.max(
+                  1,
+                  cantidadPreguntas === 'todas'
+                    ? preguntasFiltradasPool.length
+                    : Math.min(Number(cantidadPreguntas), preguntasFiltradasPool.length || Number(cantidadPreguntas))
+                );
+                const cfgPrev = calcularConfiguracionMarcapasos('unitario', nEstimado);
+                return (
+                  <ToggleModoMarcapasos
+                    activo={relojActivado}
+                    onChange={toggleModoMarcapasosFalladas}
+                    tiempoObjetivoPreguntaSegundos={cfgPrev.tiempoObjetivoPorPreguntaSegundos}
+                    tiempoTotalObjetivoSegundos={cfgPrev.tiempoTotalObjetivoSegundos}
+                  />
+                );
+              })()}
 
               {/* Título opcional */}
               <div className="space-y-1">

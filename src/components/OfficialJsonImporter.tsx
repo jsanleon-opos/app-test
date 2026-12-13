@@ -37,6 +37,11 @@ import {
   obtenerNormaEfectivaDePregunta,
   resolverNormaYLeyesDePregunta,
 } from '../utils/tematicaClassifier';
+import {
+  guardarPreferenciaModoMarcapasos,
+  leerPreferenciaModoMarcapasos,
+} from '../utils/marcapasosHelper';
+import { ToggleModoMarcapasos } from './BarraMarcapasosExamen';
 
 interface OfficialJsonImporterProps {
   onExamenCargado: (examen: ExamenCompleto) => void;
@@ -173,6 +178,14 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   const [mostrarSelectorLeyesImportacion, setMostrarSelectorLeyesImportacion] = useState(false);
   const [nuevoTitulo, setNuevoTitulo] = useState('');
   const [plantillaRapidaImportacion, setPlantillaRapidaImportacion] = useState('');
+  const [modoMarcapasosBanco, setModoMarcapasosBanco] = useState<boolean>(() =>
+    leerPreferenciaModoMarcapasos()
+  );
+
+  const toggleModoMarcapasosBanco = (nuevoValor: boolean) => {
+    setModoMarcapasosBanco(nuevoValor);
+    guardarPreferenciaModoMarcapasos(nuevoValor);
+  };
   const [avisoPlantillaImportacion, setAvisoPlantillaImportacion] = useState<string | null>(null);
 
   // Estado del Editor de Respuestas Correctas (accesible desde Importación y desde Historial)
@@ -1389,6 +1402,12 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                   {conteoImportantesBanco}
                 </span>
               </button>
+
+              <ToggleModoMarcapasos
+                compacto
+                activo={modoMarcapasosBanco}
+                onChange={toggleModoMarcapasosBanco}
+              />
             </div>
           </div>
 

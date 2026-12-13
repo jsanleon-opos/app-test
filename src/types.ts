@@ -188,6 +188,8 @@ export interface ResultadoExamen {
   duracionSegundos: number;
   fechaRealizacion: string;
   respuestasUsuario: Record<number, string>;
+  tiemposPorPregunta?: Record<number, number>;
+  tiempoObjetivoPorPreguntaSegundos?: number;
 }
 
 // Estructura de anotaciones y subrayados de texto plano

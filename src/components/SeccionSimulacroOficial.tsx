@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   CategoriaExamen,
   ConvocatoriaAmbito,
@@ -40,6 +40,21 @@ import { ConfirmarEvaluacionModal } from './ConfirmarEvaluacionModal';
 import { GestorRecursosArgumentacionPregunta } from './GestorRecursosArgumentacionPregunta';
 import { SubseccionExportacionSimulacroPDF } from './SubseccionExportacionSimulacroPDF';
 import { calcularClasesAjusteVentanaModoLectura } from '../utils/modoLecturaFitHelper';
+import {
+  calcularResumenRitmoResultados,
+  guardarPreferenciaModoMarcapasos,
+  leerPreferenciaModoMarcapasos,
+  TIEMPO_EXACTO_TEST_SEG,
+  TIEMPO_OBJETIVO_SUPUESTO_SEG,
+  TIEMPO_OBJETIVO_TEST_SEG,
+  UMBRAL_FRENO_SUPUESTO_SEG,
+} from '../utils/marcapasosHelper';
+import {
+  AvisoFrenoRapidoSupuesto,
+  BarraMarcapasosExamen,
+  ResumenRitmoResultados,
+  ToggleModoMarcapasos,
+} from './BarraMarcapasosExamen';
 
 interface SeccionSimulacroOficialProps {
   bancoExamenes: ExamenCompleto[];
@@ -188,11 +203,23 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
   const [segundosRestantes, setSegundosRestantes] = useState<number>(100 * 60);
   const [segundosInvertidos, setSegundosInvertidos] = useState<number>(0);
   const [relojPausado, setRelojPausado] = useState<boolean>(false);
+  const [modoMarcapasos, setModoMarcapasos] = useState<boolean>(() => leerPreferenciaModoMarcapasos());
+  const [tiemposPorPregunta, setTiemposPorPregunta] = useState<Record<number, number>>({});
+  const [avisoRapidoPreguntaId, setAvisoRapidoPreguntaId] = useState<number | null>(null);
   const [simulacroFinalizado, setSimulacroFinalizado] = useState<boolean>(false);
   const [mostrarRelatoSupuestoEnPregunta, setMostrarRelatoSupuestoEnPregunta] = useState<boolean>(true);
   const [preguntaModalJustificacion, setPreguntaModalJustificacion] = useState<number | null>(null);
   const [preguntaParaSelectorLeyes, setPreguntaParaSelectorLeyes] = useState<PreguntaExamen | null>(null);
   const [mostrarConfirmarEvaluacion, setMostrarConfirmarEvaluacion] = useState<boolean>(false);
+  const preguntaActualIdRef = useRef<number | null>(null);
+
+  const toggleModoMarcapasos = (nuevoValor: boolean) => {
+    setModoMarcapasos(nuevoValor);
+    guardarPreferenciaModoMarcapasos(nuevoValor);
+    if (!nuevoValor) {
+      setAvisoRapidoPreguntaId(null);
+    }
+  };
 
   // Si se sale del simulacro activo o se cambia a la pestaña de exportación PDF, desactivar Modo Lectura
   useEffect(() => {
@@ -1180,9 +1207,14 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
     });
   }, [gruposMaterias, filtroTipoMateria, busquedaMateria]);
 
-  // Reloj cuenta atrás de la prueba unificada
+  // Limpiar micro-aviso rápido al cambiar de pregunta
   useEffect(() => {
-    if (!simulacroActivo || simulacroFinalizado || relojPausado) return;
+    setAvisoRapidoPreguntaId(null);
+  }, [indicePreguntaActual, simulacroActivo?.id]);
+
+  // Reloj cuenta atrás y registro acumulado por pregunta de la prueba unificada (nunca interrumpe al llegar a 00:00)
+  useEffect(() => {
+    if (!simulacroActivo || simulacroFinalizado || relojPausado || !modoMarcapasos) return;
     const timer = setInterval(() => {
       setSegundosInvertidos((prev) => prev + 1);
       setSegundosRestantes((prev) => {
@@ -1191,9 +1223,16 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
         }
         return prev - 1;
       });
+      const currentQId = preguntaActualIdRef.current;
+      if (currentQId !== null && currentQId !== undefined) {
+        setTiemposPorPregunta((prev) => ({
+          ...prev,
+          [currentQId]: (prev[currentQId] || 0) + 1,
+        }));
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [simulacroActivo, simulacroFinalizado, relojPausado]);
+  }, [simulacroActivo?.id, simulacroFinalizado, relojPausado, modoMarcapasos]);
 
   const formatearReloj = (totalSegundos: number) => {
     const s = Math.max(0, Math.floor(totalSegundos));
@@ -1513,6 +1552,8 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
     setPreguntasDudosas(new Set());
     setSegundosRestantes(duracionSeguraMin * 60);
     setSegundosInvertidos(0);
+    setTiemposPorPregunta({});
+    setAvisoRapidoPreguntaId(null);
     setRelojPausado(false);
     setSimulacroFinalizado(false);
     setPreguntaModalJustificacion(null);
@@ -1594,6 +1635,18 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
       ...prev,
       [idxPregunta]: letraCanon,
     }));
+
+    // Freno suave anti-precipitación en preguntas de Supuesto (<25s), no bloqueante
+    const pregExt = preguntasExtendidasActivas[idxPregunta];
+    const esSupuestoBloque =
+      pregExt?.bloqueSimulacro === 'parte2_ordinaria' ||
+      pregExt?.bloqueSimulacro === 'parte2_reserva';
+    const segsEnPregunta = pregObj ? tiemposPorPregunta[pregObj.id] || 0 : 0;
+    if (modoMarcapasos && esSupuestoBloque && pregObj && segsEnPregunta < UMBRAL_FRENO_SUPUESTO_SEG) {
+      setAvisoRapidoPreguntaId(pregObj.id);
+    } else {
+      setAvisoRapidoPreguntaId(null);
+    }
 
     if (modalidadCorreccion === 'paso_a_paso' && pregObj) {
       registrarRespuestasEnControlFalladas([pregObj], { 0: letraCanon });
@@ -1698,6 +1751,18 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
       onRegistrarResultadoPreguntas(preguntasEvaluadas, respuestasUsuario);
     }
 
+    const tiemposLimpiosPorId: Record<number, number> = {};
+    preguntasEvaluadas.forEach((p) => {
+      const segs = tiemposPorPregunta[p.id];
+      if (typeof segs === 'number' && Number.isFinite(segs) && segs > 0) {
+        tiemposLimpiosPorId[p.id] = Math.round(segs);
+      }
+    });
+    const objetivoMedioSimulacro =
+      simulacroActivo.tipo === 'supuesto'
+        ? TIEMPO_OBJETIVO_SUPUESTO_SEG
+        : TIEMPO_OBJETIVO_TEST_SEG;
+
     const examenEvaluado: ExamenCompleto = {
       ...simulacroActivo,
       preguntas: preguntasEvaluadas,
@@ -1716,6 +1781,10 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
         preguntasEvaluadasTotal: totalEvaluadas,
         respuestasUsuario: respuestasCanonicasPorId,
         fechaRealizacion: fechaAhoraISO,
+        tiempoObjetivoPorPreguntaSegundos: objetivoMedioSimulacro,
+        ...(Object.keys(tiemposLimpiosPorId).length > 0
+          ? { tiemposPorPregunta: tiemposLimpiosPorId }
+          : {}),
       },
     };
 
@@ -1800,6 +1869,8 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
     setPreguntasDudosas(new Set());
     setSegundosRestantes(duracionSeguraMin * 60);
     setSegundosInvertidos(0);
+    setTiemposPorPregunta({});
+    setAvisoRapidoPreguntaId(null);
     setRelojPausado(false);
     setSimulacroFinalizado(false);
     setPreguntaModalJustificacion(null);
@@ -1964,6 +2035,23 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
       Boolean(esPreguntaSupuesto && simulacroActivo.contextoCaso && mostrarRelatoSupuestoEnPregunta)
     );
 
+    preguntaActualIdRef.current = preguntaActual ? preguntaActual.id : null;
+    const segundosPreguntaActualSim = preguntaActual ? tiemposPorPregunta[preguntaActual.id] || 0 : 0;
+    const tiempoObjetivoPreguntaActualSim = esPreguntaSupuesto
+      ? TIEMPO_OBJETIVO_SUPUESTO_SEG
+      : TIEMPO_OBJETIVO_TEST_SEG;
+    const tiempoObjetivoExactoActualSim = esPreguntaSupuesto
+      ? TIEMPO_OBJETIVO_SUPUESTO_SEG
+      : TIEMPO_EXACTO_TEST_SEG;
+    const tiempoIdealRespondidasSim = Object.keys(respuestasUsuario).reduce((acc, idxStr) => {
+      const p = preguntasExtendidasActivas[Number(idxStr)];
+      if (!p) return acc;
+      const esSup =
+        p.bloqueSimulacro === 'parte2_ordinaria' || p.bloqueSimulacro === 'parte2_reserva';
+      return acc + (esSup ? TIEMPO_OBJETIVO_SUPUESTO_SEG : TIEMPO_EXACTO_TEST_SEG);
+    }, 0);
+    const tiempoTotalReferenciaSim = duracionMinutos * 60;
+
     return (
       <div
         className={
@@ -2009,35 +2097,25 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
               <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
                 {totalContestadas}/{totalPreguntas} respondidas
               </span>
-              <span className="text-slate-300 dark:text-slate-600">·</span>
-              <div className="flex items-center gap-1.5 text-xs font-mono font-black">
-                <i
-                  className={`fa-regular fa-clock ${
-                    segundosRestantes < 300
-                      ? 'text-rose-600 animate-pulse'
-                      : 'text-indigo-600 dark:text-indigo-400'
-                  }`}
-                ></i>
-                <span
-                  className={
-                    segundosRestantes < 300
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-slate-800 dark:text-slate-200'
-                  }
-                >
-                  {formatearReloj(segundosRestantes)}
-                </span>
-                {!simulacroFinalizado && (
-                  <button
-                    type="button"
-                    onClick={() => setRelojPausado((p) => !p)}
-                    className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] text-slate-600 dark:text-slate-300 cursor-pointer"
-                    title={relojPausado ? 'Reanudar reloj' : 'Pausar reloj'}
-                  >
-                    <i className={`fa-solid ${relojPausado ? 'fa-play' : 'fa-pause'}`}></i>
-                  </button>
-                )}
-              </div>
+              {modoMarcapasos && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <BarraMarcapasosExamen
+                    modoLectura
+                    segundosRestantesGlobal={segundosRestantes}
+                    tiempoTotalObjetivoSegundos={tiempoTotalReferenciaSim}
+                    segundosTranscurridosGlobal={segundosInvertidos}
+                    segundosPreguntaActual={segundosPreguntaActualSim}
+                    tiempoObjetivoPreguntaSegundos={tiempoObjetivoPreguntaActualSim}
+                    tiempoObjetivoExactoPorPreguntaSegundos={tiempoObjetivoExactoActualSim}
+                    tiempoIdealAcumuladoPersonalizadoSegundos={tiempoIdealRespondidasSim}
+                    preguntasRespondidas={totalContestadas}
+                    pausado={relojPausado}
+                    finalizado={simulacroFinalizado}
+                    onTogglePausa={() => setRelojPausado((p) => !p)}
+                  />
+                </>
+              )}
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
@@ -2124,7 +2202,8 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
 
         {/* BARRA SUPERIOR DE CONTROL DEL SIMULACRO OFICIAL UNIFICADO (oculta en Modo Lectura) */}
         {!modoLectura && (
-          <div className="bg-indigo-50/90 dark:bg-indigo-950/40 border-2 border-indigo-300 dark:border-indigo-800 rounded-2xl p-4 shadow-sm flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3">
+          <div className="bg-indigo-50/90 dark:bg-indigo-950/40 border-2 border-indigo-300 dark:border-indigo-800 rounded-2xl p-4 shadow-sm space-y-2.5">
+            <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-linear-to-br from-indigo-600 to-violet-700 text-white flex items-center justify-center text-lg shadow-xs shrink-0">
                 <i className="fa-solid fa-landmark-flag"></i>
@@ -2155,60 +2234,34 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
               </div>
             </div>
 
-            {/* Controles de Tiempo (100 min modificables en vivo) y Finalización */}
-            <div className="flex items-center gap-2.5 flex-wrap w-full xl:w-auto justify-between xl:justify-end">
-              <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
-                <i
-                  className={`fa-regular fa-clock text-sm ${
-                    segundosRestantes < 300
-                      ? 'text-rose-600 animate-pulse'
-                      : 'text-indigo-600 dark:text-indigo-400'
-                  }`}
-                ></i>
-                <div className="text-left">
-                  <span className="text-[9px] font-mono uppercase text-slate-400 block leading-none">
-                    Tiempo Restante ({duracionMinutos}m)
-                  </span>
-                  <span
-                    className={`font-mono text-xs sm:text-sm font-black ${
-                      segundosRestantes < 300
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-900 dark:text-white'
-                    }`}
-                  >
-                    {formatearReloj(segundosRestantes)}
-                  </span>
-                </div>
+            {/* Controles de Tiempo, Marcapasos y Finalización */}
+            <div className="flex items-center gap-2 flex-wrap w-full xl:w-auto justify-between xl:justify-end">
+              <ToggleModoMarcapasos
+                compacto
+                activo={modoMarcapasos}
+                onChange={toggleModoMarcapasos}
+              />
 
-                {!simulacroFinalizado && (
-                  <div className="flex items-center gap-1 ml-2 pl-2 border-l border-slate-200 dark:border-slate-700">
-                    <button
-                      type="button"
-                      onClick={() => ajustarTiempoEnCurso(-5)}
-                      className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
-                      title="Restar 5 minutos a la duración"
-                    >
-                      -5m
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => ajustarTiempoEnCurso(5)}
-                      className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
-                      title="Añadir 5 minutos a la duración"
-                    >
-                      +5m
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRelojPausado((p) => !p)}
-                      className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-mono font-bold cursor-pointer"
-                      title={relojPausado ? 'Reanudar reloj' : 'Pausar reloj'}
-                    >
-                      <i className={`fa-solid ${relojPausado ? 'fa-play' : 'fa-pause'}`}></i>
-                    </button>
-                  </div>
-                )}
-              </div>
+              {modoMarcapasos && !simulacroFinalizado && (
+                <div className="flex items-center gap-1 bg-white/90 dark:bg-slate-900 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => ajustarTiempoEnCurso(-5)}
+                    className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+                    title="Restar 5 minutos a la duración"
+                  >
+                    -5m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => ajustarTiempoEnCurso(5)}
+                    className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+                    title="Añadir 5 minutos a la duración"
+                  >
+                    +5m
+                  </button>
+                </div>
+              )}
 
               <span className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400">
                 {totalContestadas} / {totalPreguntas} contestadas
@@ -2270,6 +2323,23 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                 </div>
               )}
             </div>
+            </div>
+
+            {modoMarcapasos && (
+              <BarraMarcapasosExamen
+                segundosRestantesGlobal={segundosRestantes}
+                tiempoTotalObjetivoSegundos={tiempoTotalReferenciaSim}
+                segundosTranscurridosGlobal={segundosInvertidos}
+                segundosPreguntaActual={segundosPreguntaActualSim}
+                tiempoObjetivoPreguntaSegundos={tiempoObjetivoPreguntaActualSim}
+                tiempoObjetivoExactoPorPreguntaSegundos={tiempoObjetivoExactoActualSim}
+                tiempoIdealAcumuladoPersonalizadoSegundos={tiempoIdealRespondidasSim}
+                preguntasRespondidas={totalContestadas}
+                pausado={relojPausado}
+                finalizado={simulacroFinalizado}
+                onTogglePausa={() => setRelojPausado((p) => !p)}
+              />
+            )}
           </div>
         )}
 
@@ -2377,6 +2447,25 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                 </span>
               </div>
             </div>
+
+            {(() => {
+              const respPorId: Record<number, string> = {};
+              simulacroActivo.preguntas.forEach((p, i) => {
+                const r = respuestasUsuario[i] || simulacroActivo.resultado?.respuestasUsuario?.[p.id];
+                if (r) respPorId[p.id] = r;
+              });
+              const resumenRitmoSim = calcularResumenRitmoResultados({
+                preguntas: simulacroActivo.preguntas,
+                respuestasPorPreguntaId: respPorId,
+                tiemposPorPregunta:
+                  simulacroActivo.resultado?.tiemposPorPregunta || tiemposPorPregunta,
+                tipo: simulacroActivo.tipo,
+                tiempoObjetivoPorPreguntaOpcional:
+                  simulacroActivo.resultado?.tiempoObjetivoPorPreguntaSegundos,
+                duracionSegundos: simulacroActivo.resultado?.duracionSegundos || segundosInvertidos,
+              });
+              return <ResumenRitmoResultados resumen={resumenRitmoSim} />;
+            })()}
           </div>
         )}
 
@@ -2731,6 +2820,18 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
               >
                 {preguntaActual.enunciado}
               </p>
+
+              {/* Freno suave anti-precipitación en la 2.ª Parte (Supuesto <25s), no bloqueante */}
+              <AvisoFrenoRapidoSupuesto
+                visible={Boolean(
+                  modoMarcapasos &&
+                    !simulacroFinalizado &&
+                    esPreguntaSupuesto &&
+                    avisoRapidoPreguntaId === preguntaActual.id
+                )}
+                segundosPregunta={segundosPreguntaActualSim}
+                compacto={modoLectura}
+              />
 
               {/* Opciones A, B, C, D (altura invariable, colores atenuados, visado verde ✓ y aspa roja ✗) */}
               <div className={modoLectura ? `max-w-3xl mx-auto w-full ${ajusteLecturaSim.claseListaOpciones}` : 'space-y-2.5 pt-1'}>
@@ -4152,6 +4253,13 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                 </button>
               </div>
             </div>
+
+            {/* Modo Marcapasos antes de iniciar el Simulacro */}
+            <ToggleModoMarcapasos
+              activo={modoMarcapasos}
+              onChange={toggleModoMarcapasos}
+              etiquetaContexto="Automático por bloque: 0:34/preg en 1.ª Parte (Test) y 2:00/preg en 2.ª Parte (Supuesto). Nunca interrumpe."
+            />
 
             {/* Título opcional */}
             <div className="space-y-1">

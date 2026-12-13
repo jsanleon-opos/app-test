@@ -1521,7 +1521,12 @@ export function resolverSustitucionesDeReserva(
 
 export interface OpcionesNormalizacionRespuestas {
   formatoClavesEntrada?: 'auto' | 'indice' | 'pregunta_id';
-  referenciaResultado?: Partial<Pick<ResultadoExamen, 'aciertos' | 'fallos' | 'blancos'>>;
+  referenciaResultado?: Partial<
+    Pick<
+      ResultadoExamen,
+      'aciertos' | 'fallos' | 'blancos' | 'tiemposPorPregunta' | 'tiempoObjetivoPorPreguntaSegundos'
+    >
+  >;
 }
 
 /**
@@ -1904,6 +1909,18 @@ export function calcularResultadoExamenConReservas(
   const umbralCorte = tipo === 'supuesto' ? 25 : 50;
   const superaCorte = pt >= umbralCorte;
 
+  const refResultadoPrevio = opcionesNormalizacion?.referenciaResultado;
+  const tiemposPreviosSanitizados: Record<number, number> = {};
+  if (refResultadoPrevio?.tiemposPorPregunta && typeof refResultadoPrevio.tiemposPorPregunta === 'object') {
+    Object.entries(refResultadoPrevio.tiemposPorPregunta).forEach(([k, v]) => {
+      const idNum = Number(k);
+      const segs = Number(v);
+      if (Number.isFinite(idNum) && Number.isFinite(segs) && segs >= 0) {
+        tiemposPreviosSanitizados[idNum] = Math.round(segs);
+      }
+    });
+  }
+
   const resultado: ResultadoExamen = {
     aciertos,
     fallos,
@@ -1919,6 +1936,17 @@ export function calcularResultadoExamenConReservas(
     duracionSegundos,
     fechaRealizacion: fechaRealizacionPrevia || new Date().toISOString(),
     respuestasUsuario: respuestasPorPreguntaId,
+    ...(Object.keys(tiemposPreviosSanitizados).length > 0
+      ? { tiemposPorPregunta: tiemposPreviosSanitizados }
+      : {}),
+    ...(typeof refResultadoPrevio?.tiempoObjetivoPorPreguntaSegundos === 'number' &&
+    refResultadoPrevio.tiempoObjetivoPorPreguntaSegundos > 0
+      ? {
+          tiempoObjetivoPorPreguntaSegundos: Math.round(
+            refResultadoPrevio.tiempoObjetivoPorPreguntaSegundos
+          ),
+        }
+      : {}),
   };
 
   return {
@@ -3748,9 +3776,35 @@ export async function exportarExamenAJSON(
       { referenciaResultado: examen.resultado }
     );
 
+    const tiemposPorPreguntaExport: Record<number, number> = {};
+    if (
+      examen.resultado.tiemposPorPregunta &&
+      typeof examen.resultado.tiemposPorPregunta === 'object'
+    ) {
+      Object.entries(examen.resultado.tiemposPorPregunta).forEach(([k, v]) => {
+        const idNum = Number(k);
+        const segs = Number(v);
+        if (Number.isFinite(idNum) && Number.isFinite(segs) && segs >= 0) {
+          tiemposPorPreguntaExport[idNum] = Math.round(segs);
+        }
+      });
+    }
+
+    const tiempoObjetivoPorPreguntaExport =
+      typeof examen.resultado.tiempoObjetivoPorPreguntaSegundos === 'number' &&
+      examen.resultado.tiempoObjetivoPorPreguntaSegundos > 0
+        ? Math.round(examen.resultado.tiempoObjetivoPorPreguntaSegundos)
+        : examen.tipo === 'supuesto'
+        ? 120
+        : 34;
+
     resultadoExportar = {
       ...examen.resultado,
       respuestasUsuario: respuestasCanonicasPorId,
+      tiempoObjetivoPorPreguntaSegundos: tiempoObjetivoPorPreguntaExport,
+      ...(Object.keys(tiemposPorPreguntaExport).length > 0
+        ? { tiemposPorPregunta: tiemposPorPreguntaExport }
+        : {}),
     };
 
     // Validación interna previa a la descarga: verificar que respuestasUsuario[p.id] === opcionCorrecta.id coincide con resultado.aciertos

@@ -49,6 +49,21 @@ import {
 } from '../utils/tematicaClassifier';
 import { obtenerEstructuraParaLey } from '../constants/estructuraLeyesBOE';
 import { calcularClasesAjusteVentanaModoLectura } from '../utils/modoLecturaFitHelper';
+import {
+  calcularConfiguracionMarcapasos,
+  calcularResumenRitmoResultados,
+  contarPreguntasActivasExamen,
+  formatearTiempoMarcapasos,
+  guardarPreferenciaModoMarcapasos,
+  leerPreferenciaModoMarcapasos,
+  UMBRAL_FRENO_SUPUESTO_SEG,
+} from '../utils/marcapasosHelper';
+import {
+  AvisoFrenoRapidoSupuesto,
+  BarraMarcapasosExamen,
+  ResumenRitmoResultados,
+  ToggleModoMarcapasos,
+} from './BarraMarcapasosExamen';
 
 interface AITestGeneratorProps {
   onExamenGuardado: (examen: ExamenCompleto) => void;
@@ -178,12 +193,23 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
   const [examenFinalizado, setExamenFinalizado] = useState(false);
   const [tiempoRestanteSegundos, setTiempoRestanteSegundos] = useState(0);
   const [tiempoTranscurridoSegundos, setTiempoTranscurridoSegundos] = useState(0);
-  const [tiempoConfiguradoMinutos, setTiempoConfiguradoMinutos] = useState<number>(0); // 0 = auto según n.º de preguntas
+  const [tiempoConfiguradoMinutos, setTiempoConfiguradoMinutos] = useState<number>(0); // 0 = auto según tipo y n.º de preguntas activas
   const [isTimerPaused, setIsTimerPaused] = useState<boolean>(false);
+  const [modoMarcapasos, setModoMarcapasos] = useState<boolean>(() => leerPreferenciaModoMarcapasos());
+  const [tiemposPorPregunta, setTiemposPorPregunta] = useState<Record<number, number>>({});
+  const [avisoRapidoPreguntaId, setAvisoRapidoPreguntaId] = useState<number | null>(null);
   const [mostrarModalAjustarTiempo, setMostrarModalAjustarTiempo] = useState<boolean>(false);
   const [inputMinutosPersonalizados, setInputMinutosPersonalizados] = useState<string>('');
   const [filtroPreguntas, setFiltroPreguntas] = useState<'todas' | 'acertadas' | 'falladas' | 'blancos' | 'anuladas'>('todas');
   const [tipoComparativaC1, setTipoComparativaC1] = useState<'test_70' | 'supuesto_20' | 'global_90'>('test_70');
+
+  const toggleModoMarcapasos = (nuevoValor: boolean) => {
+    setModoMarcapasos(nuevoValor);
+    guardarPreferenciaModoMarcapasos(nuevoValor);
+    if (!nuevoValor) {
+      setAvisoRapidoPreguntaId(null);
+    }
+  };
 
   // Interactive BOE Reference Validator Modal State
   const [preguntaValidandoBOE, setPreguntaValidandoBOE] = useState<{ pregunta: PreguntaExamen; index: number } | null>(null);
@@ -244,6 +270,16 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
   };
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const preguntaActualIdRef = useRef<number | null>(null);
+  const avisoTiempoAgotadoMostradoRef = useRef<boolean>(false);
+
+  const calcularTiempoInicialParaExamen = (examen: ExamenCompleto): number => {
+    if (tiempoConfiguradoMinutos > 0) {
+      return tiempoConfiguradoMinutos * 60;
+    }
+    const numActivas = contarPreguntasActivasExamen(examen.preguntas);
+    return calcularConfiguracionMarcapasos(examen.tipo, numActivas).tiempoTotalObjetivoSegundos;
+  };
 
   // Synchronize official benchmark type when active exam is set
   useEffect(() => {
@@ -303,6 +339,12 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
             setModoCorreccion(s.modoCorreccion || (s.modoRealizacion === 'examen' ? 'al_final' : 'paso_a_paso'));
             setTiempoRestanteSegundos(s.tiempoRestanteSegundos || 0);
             setTiempoTranscurridoSegundos(s.tiempoTranscurridoSegundos || 0);
+            if (s.tiemposPorPregunta && typeof s.tiemposPorPregunta === 'object') {
+              setTiemposPorPregunta(s.tiemposPorPregunta);
+            }
+            if (typeof s.modoMarcapasos === 'boolean') {
+              setModoMarcapasos(s.modoMarcapasos);
+            }
             if (s.anotaciones) setAnotaciones(s.anotaciones);
             if (s.examenActivo.tipo) setTipoPrueba(s.examenActivo.tipo);
             if (s.examenActivo.ambito) setAmbito(s.examenActivo.ambito);
@@ -331,6 +373,8 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
         modoCorreccion,
         tiempoRestanteSegundos,
         tiempoTranscurridoSegundos,
+        tiemposPorPregunta,
+        modoMarcapasos,
         anotaciones,
       };
       guardarEnLocalStorageSeguro('c1_active_exam_session', sesion);
@@ -343,6 +387,8 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     examenFinalizado,
     modoRealizacion,
     modoCorreccion,
+    tiemposPorPregunta,
+    modoMarcapasos,
     anotaciones,
   ]);
 
@@ -360,6 +406,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     setDudosasUsuario({});
     setPreguntaActualIdx(0);
     setExamenFinalizado(false);
+    setTiemposPorPregunta({});
+    setAvisoRapidoPreguntaId(null);
+    avisoTiempoAgotadoMostradoRef.current = false;
     setAnotaciones([]);
     setGenerationError(null);
     if (onLimpiarExamenCargado) onLimpiarExamenCargado();
@@ -420,11 +469,12 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     setExamenFinalizado(false);
     setGenerationError(null);
 
-    const tiempoTotalSegs = tiempoConfiguradoMinutos > 0
-      ? tiempoConfiguradoMinutos * 60
-      : nuevoExamen.preguntas.length * 75;
+    const tiempoTotalSegs = calcularTiempoInicialParaExamen(nuevoExamen);
     setTiempoRestanteSegundos(tiempoTotalSegs);
     setTiempoTranscurridoSegundos(0);
+    setTiemposPorPregunta({});
+    setAvisoRapidoPreguntaId(null);
+    avisoTiempoAgotadoMostradoRef.current = false;
     setIsTimerPaused(false);
 
     onExamenGuardado(nuevoExamen);
@@ -451,10 +501,20 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       setGenerationError(null);
       setTipoPrueba(normalizado.tipo);
       setAmbito(normalizado.ambito);
-      const tiempoSegs = normalizado.resultado?.duracionSegundos
-        || (tiempoConfiguradoMinutos > 0 ? tiempoConfiguradoMinutos * 60 : Math.max(10 * 60, normalizado.preguntas.length * 75));
+      setModoMarcapasos(leerPreferenciaModoMarcapasos());
+      const tiempoObjetivoAuto = calcularTiempoInicialParaExamen(normalizado);
+      const tiempoSegs = normalizado.resultado
+        ? Math.max(0, tiempoObjetivoAuto - (normalizado.resultado.duracionSegundos || 0))
+        : tiempoObjetivoAuto;
       setTiempoRestanteSegundos(tiempoSegs);
       setTiempoTranscurridoSegundos(normalizado.resultado?.duracionSegundos || 0);
+      setTiemposPorPregunta(
+        normalizado.resultado?.tiemposPorPregunta
+          ? { ...normalizado.resultado.tiemposPorPregunta }
+          : {}
+      );
+      setAvisoRapidoPreguntaId(null);
+      avisoTiempoAgotadoMostradoRef.current = false;
       setIsTimerPaused(false);
       if (normalizado.anotaciones) {
         setAnotaciones(normalizado.anotaciones);
@@ -463,26 +523,42 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     }
   }, [examenParaCargar]);
 
-  // Cronómetro activo en TODOS los tests de forma unificada
+  // Limpiar micro-aviso anti-precipitación al cambiar de pregunta
   useEffect(() => {
-    if (examenActivo && !examenFinalizado && !isTimerPaused && tiempoRestanteSegundos > 0) {
+    setAvisoRapidoPreguntaId(null);
+  }, [preguntaActualIdx, examenActivo?.id]);
+
+  // Cronómetro y Marcapasos unificado: acumula tiempo por pregunta (sin interrumpir ni evaluar al llegar a 00:00)
+  useEffect(() => {
+    if (examenActivo && !examenFinalizado && !isTimerPaused && modoMarcapasos) {
       timerRef.current = setInterval(() => {
         setTiempoRestanteSegundos((prev) => {
           if (prev <= 1) {
-            clearInterval(timerRef.current!);
-            finalizarExamenOficial();
-            mostrarAviso('¡Tiempo límite del examen concluido! Se ha evaluado automáticamente.', 'info');
+            if (prev === 1 && !avisoTiempoAgotadoMostradoRef.current) {
+              avisoTiempoAgotadoMostradoRef.current = true;
+              mostrarAviso(
+                'Has alcanzado el tiempo objetivo del examen. Puedes seguir respondiendo y evaluar cuando quieras.',
+                'info'
+              );
+            }
             return 0;
           }
           return prev - 1;
         });
         setTiempoTranscurridoSegundos((prev) => prev + 1);
+        const currentQId = preguntaActualIdRef.current;
+        if (currentQId !== null && currentQId !== undefined) {
+          setTiemposPorPregunta((prev) => ({
+            ...prev,
+            [currentQId]: (prev[currentQId] || 0) + 1,
+          }));
+        }
       }, 1000);
     }
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [examenActivo, examenFinalizado, isTimerPaused, tiempoRestanteSegundos]);
+  }, [examenActivo?.id, examenFinalizado, isTimerPaused, modoMarcapasos]);
 
   const ajustarTiempoExamen = (minutos: number) => {
     const segs = Math.max(60, Math.round(minutos * 60));
@@ -676,13 +752,30 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       examenActivo.tipo,
       tiempoTranscurridoSegundos,
       examenActivo.resultado?.fechaRealizacion || examenActivo.fecha,
-      { formatoClavesEntrada: 'indice' }
+      { formatoClavesEntrada: 'indice', referenciaResultado: examenActivo.resultado }
     );
+
+    const tiemposFinales =
+      Object.keys(tiemposPorPregunta).length > 0
+        ? { ...tiemposPorPregunta }
+        : examenActivo.resultado?.tiemposPorPregunta;
+    const objetivoPorPreg =
+      examenActivo.resultado?.tiempoObjetivoPorPreguntaSegundos ||
+      calcularConfiguracionMarcapasos(
+        examenActivo.tipo,
+        contarPreguntasActivasExamen(preguntasConSustitucion)
+      ).tiempoObjetivoPorPreguntaSegundos;
 
     const examenActualizado: ExamenCompleto = {
       ...examenActivo,
       preguntas: preguntasConSustitucion,
-      resultado: examenFinalizado ? resultado : examenActivo.resultado,
+      resultado: examenFinalizado
+        ? {
+            ...resultado,
+            tiemposPorPregunta: tiemposFinales,
+            tiempoObjetivoPorPreguntaSegundos: objetivoPorPreg,
+          }
+        : examenActivo.resultado,
     };
 
     setExamenActivo(examenActualizado);
@@ -746,6 +839,12 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
         setRespuestasUsuario({});
         setExamenFinalizado(false);
         setPreguntaActualIdx(0);
+        setTiempoRestanteSegundos(calcularTiempoInicialParaExamen(examenNormalizado));
+        setTiempoTranscurridoSegundos(0);
+        setTiemposPorPregunta({});
+        setAvisoRapidoPreguntaId(null);
+        avisoTiempoAgotadoMostradoRef.current = false;
+        setIsTimerPaused(false);
         setAnotaciones(examenNormalizado.anotaciones || []);
         onExamenGuardado(examenNormalizado);
         const ordCount = examenNormalizado.preguntas.filter((p) => !p.esReserva).length;
@@ -892,11 +991,12 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       setExamenFinalizado(false);
       setGenerationError(null);
 
-      const tiempoTotalSegs = tiempoConfiguradoMinutos > 0
-        ? tiempoConfiguradoMinutos * 60
-        : nuevoExamen.preguntas.length * 75;
+      const tiempoTotalSegs = calcularTiempoInicialParaExamen(nuevoExamen);
       setTiempoRestanteSegundos(tiempoTotalSegs);
       setTiempoTranscurridoSegundos(0);
+      setTiemposPorPregunta({});
+      setAvisoRapidoPreguntaId(null);
+      avisoTiempoAgotadoMostradoRef.current = false;
       setIsTimerPaused(false);
 
       onExamenGuardado(nuevoExamen);
@@ -956,6 +1056,21 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       [preguntaActualIdx]: opcionIdCanon,
     });
 
+    // Freno suave anti-precipitación en supuestos (<25s): micro-aviso no bloqueante junto a las opciones
+    const segundosEnEstaPregunta = pregActualObj ? tiemposPorPregunta[pregActualObj.id] || 0 : 0;
+    const disparaAvisoRapidoSupuesto =
+      Boolean(
+        modoMarcapasos &&
+          examenActivo?.tipo === 'supuesto' &&
+          pregActualObj &&
+          segundosEnEstaPregunta < UMBRAL_FRENO_SUPUESTO_SEG
+      );
+    if (disparaAvisoRapidoSupuesto && pregActualObj) {
+      setAvisoRapidoPreguntaId(pregActualObj.id);
+    } else {
+      setAvisoRapidoPreguntaId(null);
+    }
+
     // En modo paso a paso, si el usuario acierta una pregunta que antes estaba fallada, queda registrada inmediatamente como superada
     if (modoCorreccion === 'paso_a_paso' && pregActualObj) {
       registrarRespuestasEnControlFalladas([pregActualObj], { 0: opcionIdCanon });
@@ -964,8 +1079,13 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       }
     }
 
-    // Auto-avance a la siguiente pregunta si estamos en modo evaluación al final
-    if (modoCorreccion === 'al_final' && autoAvanceAlFinal && !examenFinalizado) {
+    // Auto-avance a la siguiente pregunta si estamos en modo evaluación al final (evitar salto inmediato si se mostró aviso rápido en supuesto)
+    if (
+      modoCorreccion === 'al_final' &&
+      autoAvanceAlFinal &&
+      !examenFinalizado &&
+      !disparaAvisoRapidoSupuesto
+    ) {
       if (examenActivo && preguntaActualIdx < examenActivo.preguntas.length - 1) {
         autoAvanceTimerRef.current = setTimeout(() => {
           setPreguntaActualIdx((prev) => {
@@ -1006,11 +1126,14 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     setDudosasUsuario({});
     setPreguntaActualIdx(0);
     setExamenFinalizado(false);
-    const tiempoTotal = tiempoConfiguradoMinutos > 0
-      ? tiempoConfiguradoMinutos * 60
-      : (examenActivo?.preguntas.length || 10) * 75;
+    const tiempoTotal = examenActivo
+      ? calcularTiempoInicialParaExamen(examenActivo)
+      : calcularConfiguracionMarcapasos(tipoPrueba, numPreguntas).tiempoTotalObjetivoSegundos;
     setTiempoRestanteSegundos(tiempoTotal);
     setTiempoTranscurridoSegundos(0);
+    setTiemposPorPregunta({});
+    setAvisoRapidoPreguntaId(null);
+    avisoTiempoAgotadoMostradoRef.current = false;
     setIsTimerPaused(false);
     setFiltroPreguntas('todas');
     if (examenActivo) {
@@ -1067,6 +1190,18 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       onRegistrarResultadoPreguntas(preguntasConSustitucion, respuestasPorIndice);
     }
 
+    const configMarcapasosFinal = calcularConfiguracionMarcapasos(
+      examenActivo.tipo,
+      contarPreguntasActivasExamen(preguntasConSustitucion)
+    );
+    const tiemposLimpiosPorId: Record<number, number> = {};
+    preguntasConSustitucion.forEach((p) => {
+      const segs = tiemposPorPregunta[p.id];
+      if (typeof segs === 'number' && Number.isFinite(segs) && segs > 0) {
+        tiemposLimpiosPorId[p.id] = Math.round(segs);
+      }
+    });
+
     const examenConResultado: ExamenCompleto = {
       ...examenActivo,
       preguntas: preguntasConSustitucion,
@@ -1074,6 +1209,10 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       resultado: {
         ...resultado,
         fechaRealizacion: fechaAhoraISO,
+        tiempoObjetivoPorPreguntaSegundos: configMarcapasosFinal.tiempoObjetivoPorPreguntaSegundos,
+        ...(Object.keys(tiemposLimpiosPorId).length > 0
+          ? { tiemposPorPregunta: tiemposLimpiosPorId }
+          : {}),
       },
       anotaciones,
     };
@@ -1127,11 +1266,12 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       setDudosasUsuario({});
       setExamenFinalizado(false);
       setAnotaciones([]);
-      const tiempoTotalSegs = tiempoConfiguradoMinutos > 0
-        ? tiempoConfiguradoMinutos * 60
-        : nuevoExamen.preguntas.length * 75;
+      const tiempoTotalSegs = calcularTiempoInicialParaExamen(nuevoExamen);
       setTiempoRestanteSegundos(tiempoTotalSegs);
       setTiempoTranscurridoSegundos(0);
+      setTiemposPorPregunta({});
+      setAvisoRapidoPreguntaId(null);
+      avisoTiempoAgotadoMostradoRef.current = false;
       setIsTimerPaused(false);
       setMostrarModalImportarCaso(false);
       setTextoCasoImportar('');
@@ -1154,7 +1294,27 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     examenActivo && examenActivo.preguntas && examenActivo.preguntas.length > 0
       ? (examenActivo.preguntas[safeIdx] || examenActivo.preguntas[0] || null)
       : null;
+  preguntaActualIdRef.current = preguntaActual ? preguntaActual.id : null;
   const respuestaActual = respuestasUsuario[safeIdx];
+
+  const configMarcapasosPre = useMemo(
+    () => calcularConfiguracionMarcapasos(tipoPrueba, numPreguntas),
+    [tipoPrueba, numPreguntas]
+  );
+
+  const configMarcapasosActivo = useMemo(() => {
+    if (!examenActivo) return configMarcapasosPre;
+    return calcularConfiguracionMarcapasos(
+      examenActivo.tipo,
+      contarPreguntasActivasExamen(examenActivo.preguntas)
+    );
+  }, [examenActivo, configMarcapasosPre]);
+
+  const segundosPreguntaActual = preguntaActual ? tiemposPorPregunta[preguntaActual.id] || 0 : 0;
+  const tiempoTotalReferenciaActivo =
+    tiempoConfiguradoMinutos > 0
+      ? tiempoConfiguradoMinutos * 60
+      : configMarcapasosActivo.tiempoTotalObjetivoSegundos;
 
   const exportarExamenPDF = () => {
     if (!examenActivo) return;
@@ -1948,42 +2108,57 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                 </div>
               </div>
 
-              {/* 6. Tiempo de Examen (Cronómetro) */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
-                    6. Tiempo de Examen (Cronómetro)
-                  </label>
-                  <span className="text-[10px] font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                    {tiempoConfiguradoMinutos === 0
-                      ? `Automático (~${Math.round((numPreguntas * 75) / 60)} min)`
-                      : `${tiempoConfiguradoMinutos} min`}
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {[
-                    { min: 0, label: 'Auto', sub: '1.25m/preg' },
-                    { min: 10, label: '10 min', sub: 'Rápido' },
-                    { min: 15, label: '15 min', sub: 'Estándar' },
-                    { min: 30, label: '30 min', sub: 'Medio' },
-                    { min: 60, label: '60 min', sub: '1 Hora' },
-                    { min: 90, label: '90 min', sub: 'Oficial C1' },
-                  ].map(({ min, label, sub }) => (
-                    <button
-                      key={min}
-                      type="button"
-                      onClick={() => setTiempoConfiguradoMinutos(min)}
-                      className={`p-2 rounded-xl border text-center transition-all cursor-pointer ${
-                        tiempoConfiguradoMinutos === min
-                          ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-bold shadow-2xs ring-2 ring-indigo-400/40'
-                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span className="text-xs font-mono font-bold block">{label}</span>
-                      <span className="text-[8px] opacity-75 block">{sub}</span>
-                    </button>
-                  ))}
-                </div>
+              {/* 6. Tiempo de Examen y Modo Marcapasos */}
+              <div className="space-y-2">
+                <ToggleModoMarcapasos
+                  activo={modoMarcapasos}
+                  onChange={toggleModoMarcapasos}
+                  tiempoObjetivoPreguntaSegundos={configMarcapasosPre.tiempoObjetivoPorPreguntaSegundos}
+                  tiempoTotalObjetivoSegundos={configMarcapasosPre.tiempoTotalObjetivoSegundos}
+                />
+
+                {modoMarcapasos && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+                        6. Tiempo Global del Examen
+                      </label>
+                      <span className="text-[10px] font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                        {tiempoConfiguradoMinutos === 0
+                          ? `Automático (${formatearTiempoMarcapasos(configMarcapasosPre.tiempoTotalObjetivoSegundos)} · ${configMarcapasosPre.tiempoObjetivoPorPreguntaSegundos}s/preg)`
+                          : `${tiempoConfiguradoMinutos} min`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                      {[
+                        {
+                          min: 0,
+                          label: 'Auto',
+                          sub: tipoPrueba === 'supuesto' ? '2:00/preg' : '34s/preg',
+                        },
+                        { min: 10, label: '10 min', sub: 'Rápido' },
+                        { min: 20, label: '20 min', sub: 'Corto' },
+                        { min: 40, label: '40 min', sub: 'Objetivo C1' },
+                        { min: 60, label: '60 min', sub: '1 Hora' },
+                        { min: 90, label: '90 min', sub: 'Ampliado' },
+                      ].map(({ min, label, sub }) => (
+                        <button
+                          key={min}
+                          type="button"
+                          onClick={() => setTiempoConfiguradoMinutos(min)}
+                          className={`p-2 rounded-xl border text-center transition-all cursor-pointer ${
+                            tiempoConfiguradoMinutos === min
+                              ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-bold shadow-2xs ring-2 ring-indigo-400/40'
+                              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="text-xs font-mono font-bold block">{label}</span>
+                          <span className="text-[8px] opacity-75 block">{sub}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2096,24 +2271,24 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                 <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                   {Object.keys(respuestasUsuario).length}/{examenActivo.preguntas.length} respondidas
                 </span>
-                {tiempoRestanteSegundos > 0 && (
+                {modoMarcapasos && (
                   <>
                     <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                    <button
-                      type="button"
-                      onClick={() => !examenFinalizado && setIsTimerPaused(!isTimerPaused)}
-                      className={`font-mono font-bold text-xs inline-flex items-center gap-1 cursor-pointer ${
-                        isTimerPaused
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : tiempoRestanteSegundos < 120
-                          ? 'text-rose-600 animate-pulse'
-                          : 'text-slate-700 dark:text-slate-200'
-                      }`}
-                      title={isTimerPaused ? 'Clic para reanudar reloj' : 'Clic para pausar reloj'}
-                    >
-                      <i className={`fa-regular fa-clock text-[10px] ${isTimerPaused ? 'text-amber-500' : 'text-indigo-500'}`}></i>
-                      <span>{formatTimer(tiempoRestanteSegundos)}</span>
-                    </button>
+                    <BarraMarcapasosExamen
+                      modoLectura
+                      segundosRestantesGlobal={tiempoRestanteSegundos}
+                      tiempoTotalObjetivoSegundos={tiempoTotalReferenciaActivo}
+                      segundosTranscurridosGlobal={tiempoTranscurridoSegundos}
+                      segundosPreguntaActual={segundosPreguntaActual}
+                      tiempoObjetivoPreguntaSegundos={configMarcapasosActivo.tiempoObjetivoPorPreguntaSegundos}
+                      tiempoObjetivoExactoPorPreguntaSegundos={
+                        configMarcapasosActivo.tiempoObjetivoExactoPorPreguntaSegundos
+                      }
+                      preguntasRespondidas={Object.keys(respuestasUsuario).length}
+                      pausado={isTimerPaused}
+                      finalizado={examenFinalizado}
+                      onTogglePausa={() => setIsTimerPaused((p) => !p)}
+                    />
                   </>
                 )}
               </div>
@@ -2281,8 +2456,8 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                     onClick={() => {
                       setModoCorreccion('al_final');
                       setModoRealizacion('examen');
-                      if (tiempoRestanteSegundos <= 0) {
-                        setTiempoRestanteSegundos(examenActivo.preguntas.length * 75);
+                      if (tiempoRestanteSegundos <= 0 && tiempoTranscurridoSegundos === 0) {
+                        setTiempoRestanteSegundos(calcularTiempoInicialParaExamen(examenActivo));
                       }
                     }}
                     className={`py-0.5 px-2 rounded-md text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
@@ -2325,44 +2500,24 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                   </>
                 )}
 
-                {/* Cronómetro compacto */}
+                {/* Toggle Modo Marcapasos y ajuste de tiempo */}
                 <div className="flex items-center gap-1">
-                  <div
-                    className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border font-mono font-black text-[11px] transition-all ${
-                      isTimerPaused
-                        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
-                        : tiempoRestanteSegundos < 120
-                        ? 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse'
-                        : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                    }`}
-                    title={isTimerPaused ? 'Cronómetro en pausa' : 'Tiempo restante'}
-                  >
-                    <i className={`fa-regular fa-clock text-[9.5px] ${isTimerPaused ? 'text-amber-600' : 'text-indigo-600'}`}></i>
-                    <span>{formatTimer(tiempoRestanteSegundos)}</span>
-                  </div>
+                  <ToggleModoMarcapasos
+                    compacto
+                    activo={modoMarcapasos}
+                    onChange={toggleModoMarcapasos}
+                  />
 
-                  {!examenFinalizado && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setIsTimerPaused(!isTimerPaused)}
-                        className="py-1 px-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold cursor-pointer flex items-center gap-1"
-                        title={isTimerPaused ? 'Reanudar cronómetro' : 'Pausar cronómetro'}
-                      >
-                        <i className={`fa-solid ${isTimerPaused ? 'fa-play text-emerald-600' : 'fa-pause text-amber-600'} text-[9px]`}></i>
-                        <span className="hidden 2xl:inline">{isTimerPaused ? 'Reanudar' : 'Pausar'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setMostrarModalAjustarTiempo(true)}
-                        className="py-1 px-1.5 bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-indigo-200 dark:border-slate-700 text-indigo-700 dark:text-indigo-300 rounded-lg text-[10px] font-bold cursor-pointer flex items-center gap-1"
-                        title="Ajustar tiempo del examen"
-                      >
-                        <i className="fa-solid fa-clock-rotate-left text-[9px]"></i>
-                        <span className="hidden 2xl:inline">Ajustar</span>
-                      </button>
-                    </>
+                  {modoMarcapasos && !examenFinalizado && (
+                    <button
+                      type="button"
+                      onClick={() => setMostrarModalAjustarTiempo(true)}
+                      className="py-1 px-1.5 bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-indigo-200 dark:border-slate-700 text-indigo-700 dark:text-indigo-300 rounded-lg text-[10px] font-bold cursor-pointer flex items-center gap-1"
+                      title="Ajustar tiempo global del examen"
+                    >
+                      <i className="fa-solid fa-clock-rotate-left text-[9px]"></i>
+                      <span className="hidden 2xl:inline">Ajustar</span>
+                    </button>
                   )}
                 </div>
 
@@ -2427,6 +2582,24 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Barra discreta de ritmo del Modo Marcapasos (Reloj global + Pregunta actual + Desvío) */}
+            {modoMarcapasos && (
+              <BarraMarcapasosExamen
+                segundosRestantesGlobal={tiempoRestanteSegundos}
+                tiempoTotalObjetivoSegundos={tiempoTotalReferenciaActivo}
+                segundosTranscurridosGlobal={tiempoTranscurridoSegundos}
+                segundosPreguntaActual={segundosPreguntaActual}
+                tiempoObjetivoPreguntaSegundos={configMarcapasosActivo.tiempoObjetivoPorPreguntaSegundos}
+                tiempoObjetivoExactoPorPreguntaSegundos={
+                  configMarcapasosActivo.tiempoObjetivoExactoPorPreguntaSegundos
+                }
+                preguntasRespondidas={Object.keys(respuestasUsuario).length}
+                pausado={isTimerPaused}
+                finalizado={examenFinalizado}
+                onTogglePausa={() => setIsTimerPaused((p) => !p)}
+              />
+            )}
 
             {/* Aviso compacto integrado si se está revisando un intento anterior o filtros post-evaluación */}
             {(Boolean(examenActivo.resultado) || examenFinalizado) && (
@@ -2974,6 +3147,18 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
 
               return (
                 <>
+                  {/* Freno suave anti-precipitación en supuestos (<25s), no bloqueante */}
+                  <AvisoFrenoRapidoSupuesto
+                    visible={Boolean(
+                      modoMarcapasos &&
+                        !examenFinalizado &&
+                        examenActivo.tipo === 'supuesto' &&
+                        avisoRapidoPreguntaId === preguntaActual.id
+                    )}
+                    segundosPregunta={segundosPreguntaActual}
+                    compacto={modoLectura}
+                  />
+
                   <div
                     className={
                       modoLectura
@@ -3437,6 +3622,26 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                     )}
                   </div>
                 </div>
+
+                {/* Resumen de Ritmo (Marcapasos) */}
+                {(() => {
+                  const respuestasPorIdMapa: Record<number, string> = {};
+                  examenActivo.preguntas.forEach((p, idx) => {
+                    const r = respuestasUsuario[idx] || examenActivo.resultado?.respuestasUsuario?.[p.id];
+                    if (r) respuestasPorIdMapa[p.id] = r;
+                  });
+                  const resumenRitmo = calcularResumenRitmoResultados({
+                    preguntas: examenActivo.preguntas,
+                    respuestasPorPreguntaId: respuestasPorIdMapa,
+                    tiemposPorPregunta:
+                      examenActivo.resultado?.tiemposPorPregunta || tiemposPorPregunta,
+                    tipo: examenActivo.tipo,
+                    tiempoObjetivoPorPreguntaOpcional:
+                      examenActivo.resultado?.tiempoObjetivoPorPreguntaSegundos,
+                    duracionSegundos: tiempoEmpleado,
+                  });
+                  return <ResumenRitmoResultados resumen={resumenRitmo} />;
+                })()}
 
                 {/* Panel Oficial de Sustitución Ordenada de Reservas y Anulaciones */}
                 <div className="p-4 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 space-y-3">
