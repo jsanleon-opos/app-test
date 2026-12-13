@@ -1056,6 +1056,7 @@ export function validarYConvertirJSON(
     preguntas: preguntasActualizadas,
     anotaciones,
     resultado: resultadoFinal,
+    importante: typeof obj.importante === 'boolean' ? obj.importante : undefined,
   };
 }
 
@@ -3446,6 +3447,7 @@ export async function exportarExamenAJSON(
     descripcion: (examen as any).descripcion || '',
     contextoCaso: examen.contextoCaso,
     leyesBOEAplicadas: examen.leyesBOEAplicadas,
+    importante: examen.importante ? true : undefined,
     preguntas: examen.preguntas.map((p) => {
       const recursos = obtenerRecursosArgumentacionDePregunta(p);
       return {
@@ -3642,7 +3644,11 @@ export interface OpcionesExportacionCopiaAvanzada {
   examenesEliminadosIds?: string[];
   idsExamenesSeleccionados?: string[];
   etiquetaBloqueOSeleccion?: string;
+  onProgreso?: (porcentaje: number, etapa: string) => void;
 }
+
+const cederFrameUI = (ms = 40): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Motor unificado de Exportación de Copias de Seguridad v3.8:
@@ -3669,11 +3675,15 @@ export async function exportarCopiaSeguridadAvanzada(
     examenesEliminadosIds: examenesEliminadosOpcional,
     idsExamenesSeleccionados,
     etiquetaBloqueOSeleccion,
+    onProgreso,
   } = opciones;
 
   if (formato === 'json_gz' && !soportaCompresionGzipNativa()) {
     throw new Error('Este navegador no soporta CompressionStream("gzip"). Descarga la copia en formato .json estándar.');
   }
+
+  onProgreso?.(10, 'Recopilando banco de exámenes, historial, dudas y biblioteca...');
+  await cederFrameUI(45);
 
   // 1. Consolidar IDs de exámenes eliminados
   const eliminadosPersistidos = leerDatoPersistenteSincrono<string[]>('c1_examenes_eliminados', []);
@@ -3847,6 +3857,9 @@ export async function exportarCopiaSeguridadAvanzada(
       : leerSubtemasBibliotecaDeLocalStorage();
 
   // 7. Sincronizar y volcar en IndexedDB ANTES de verificar conteos contra IndexedDB
+  onProgreso?.(28, 'Sincronizando base de datos local (IndexedDB)...');
+  await cederFrameUI(45);
+
   await escribirMultiplesEnIndexedDB({
     c1_banco_examenes: bancoConsolidadoCompleto,
     c1_historial_pruebas: historialConsolidadoCompleto,
@@ -3860,6 +3873,9 @@ export async function exportarCopiaSeguridadAvanzada(
 
   // Leer inventario directamente desde IndexedDB para validar al 100%
   const inventarioIDB = await obtenerInventarioVerificadoIndexedDB();
+
+  onProgreso?.(45, 'Preparando bloques y preferencias de la copia...');
+  await cederFrameUI(45);
 
   // 8. Filtrar el payload según la modalidad elegida
   let bancoAExportar: ExamenCompleto[] = [];
@@ -4033,12 +4049,18 @@ export async function exportarCopiaSeguridadAvanzada(
   };
 
   // 10. Limpieza de propiedades vacías/redundantes y serialización compacta (sin indentación)
+  onProgreso?.(60, 'Compactando y serializando estructura JSON...');
+  await cederFrameUI(45);
+
   const payloadLimpio = limpiarPropiedadesRedundantes(backupRaw);
   const jsonCompacto = JSON.stringify(payloadLimpio);
 
   // 11. Validación interna obligatoria ANTES de disparar la descarga:
   //     a) Integridad sintáctica JSON.parse
   //     b) Coincidencia 100% del conteo de exámenes y preguntas con IndexedDB
+  onProgreso?.(74, 'Verificando integridad sintáctica y conteo al 100% con IndexedDB...');
+  await cederFrameUI(45);
+
   let verificado: CopiaSeguridadIntegral;
   try {
     verificado = JSON.parse(jsonCompacto) as CopiaSeguridadIntegral;
@@ -4087,6 +4109,14 @@ export async function exportarCopiaSeguridadAvanzada(
   }
 
   // 12. Generar Blob sin comprimir o comprimido con GZIP nativo y descargar mediante URL.createObjectURL
+  onProgreso?.(
+    86,
+    formato === 'json_gz'
+      ? 'Comprimiendo copia de seguridad con GZIP (.json.gz)...'
+      : 'Generando paquete JSON de descarga...'
+  );
+  await cederFrameUI(45);
+
   const blobJsonSinComprimir = new Blob([jsonCompacto], { type: 'application/json;charset=utf-8' });
   const tamanoSinComprimirBytes = blobJsonSinComprimir.size;
 
@@ -4110,6 +4140,9 @@ export async function exportarCopiaSeguridadAvanzada(
       ? Math.round((1 - tamanoBytes / tamanoSinComprimirBytes) * 100)
       : 0;
 
+  onProgreso?.(94, 'Guardando copia de seguridad en el destino...');
+  await cederFrameUI(45);
+
   const resultadoGuardado = await guardarArchivosSegunPreferenciaCarpeta([
     {
       blob: blobFinal,
@@ -4128,6 +4161,8 @@ export async function exportarCopiaSeguridadAvanzada(
       throw new Error('No se pudo guardar ni iniciar la descarga en el navegador.');
     }
   }
+
+  onProgreso?.(100, '¡Copia de seguridad completada y verificada al 100%!');
 
   return {
     ok: true,
@@ -4613,10 +4648,24 @@ export function restaurarCopiaSeguridadCompleta(
  */
 export async function restaurarCopiaSeguridadCompletaAsync(
   rawText: string,
-  opciones?: { modo?: 'fusionar' | 'reemplazar' }
+  opciones?: {
+    modo?: 'fusionar' | 'reemplazar';
+    onProgreso?: (porcentaje: number, etapa: string) => void;
+  }
 ): Promise<ResultadoRestauracionCopia> {
-  const res = restaurarCopiaSeguridadCompleta(rawText, opciones);
+  opciones?.onProgreso?.(45, 'Validando estructura e integridad del archivo...');
+  await cederFrameUI(50);
+
+  const res = restaurarCopiaSeguridadCompleta(rawText, { modo: opciones?.modo });
+
+  opciones?.onProgreso?.(78, 'Guardando exámenes, historial, dudas y biblioteca en IndexedDB...');
+  await cederFrameUI(50);
+
   await esperarEscriturasPendientesIDB();
+
+  opciones?.onProgreso?.(94, 'Sincronizando datos restaurados con la aplicación...');
+  await cederFrameUI(45);
+
   return res;
 }
 

@@ -1530,25 +1530,25 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-mono">
+                      <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-mono">
                         Justificación Oficial BOE
                       </span>
                       {refConvAlmacen ? (
-                        <span className="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-300 text-slate-950 font-mono flex items-center gap-1">
-                          <i className="fa-solid fa-landmark-flag text-[9px]"></i>
+                        <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-300 text-slate-950 font-mono flex items-center gap-1">
+                          <i className="fa-solid fa-landmark-flag text-[10.5px]"></i>
                           <span>{formatearBadgeConvocatoriaOficial(refConvAlmacen)}</span>
                         </span>
                       ) : (
-                        <span className="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-mono flex items-center gap-1">
-                          <i className="fa-solid fa-shield-halved text-[9px]"></i>
+                        <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-mono flex items-center gap-1">
+                          <i className="fa-solid fa-shield-halved text-[10.5px]"></i>
                           Inédita: {codigoInedita}
                         </span>
                       )}
-                      <span className="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/80 text-white font-mono">
+                      <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/80 text-white font-mono">
                         {codigoBOE}
                       </span>
                     </div>
-                    <h3 className="text-[15px] sm:text-[17px] font-black text-white mt-0.5 truncate flex items-center gap-1.5">
+                    <h3 className="text-[16.5px] sm:text-[18.5px] font-black text-white mt-0.5 truncate flex items-center gap-1.5">
                       <a
                         href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
                         target="_blank"
@@ -1557,7 +1557,7 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                         title="Abrir esta ley en el BOE oficial"
                       >
                         <span>{norma}</span>
-                        <i className="fa-solid fa-arrow-up-right-from-square text-[10px] text-amber-400"></i>
+                        <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px] text-amber-400"></i>
                       </a>
                       {articulo && (
                         <span className="text-indigo-300 font-mono">
@@ -1573,11 +1573,11 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                     href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[13px] font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+                    className="py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[14.5px] font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
                     title="Abrir el texto consolidado oficial en la web del BOE"
                   >
                     <span>Abrir en BOE</span>
-                    <i className="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                    <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px]"></i>
                   </a>
                   <button
                     type="button"
@@ -1585,12 +1585,12 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                     className="h-8 w-8 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                     title="Cerrar justificación"
                   >
-                    <i className="fa-solid fa-xmark text-sm"></i>
+                    <i className="fa-solid fa-xmark text-[15.5px]"></i>
                   </button>
                 </div>
               </div>
 
-              {/* Modal Body - Formato Horizontal Equilibrado (50% / 50%) con Tipografía Adaptativa */}
+              {/* Modal Body - Formato Horizontal Equilibrado (50% / 50%) con Tipografía Adaptativa (+1pt) */}
               {(() => {
                 const totalTextoIzq =
                   (preg.enunciado || '').length +
@@ -1598,16 +1598,16 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                 const nivelIzq = totalTextoIzq > 850 ? 'muy_denso' : totalTextoIzq > 480 ? 'denso' : 'estandar';
                 const fontEnunciado =
                   nivelIzq === 'muy_denso'
-                    ? 'text-[13px] sm:text-sm leading-snug'
+                    ? 'text-[14.5px] sm:text-[15.5px] leading-snug'
                     : nivelIzq === 'denso'
-                    ? 'text-sm sm:text-[15px] leading-snug'
-                    : 'text-sm sm:text-base font-bold leading-snug';
+                    ? 'text-[15.5px] sm:text-[16.5px] leading-snug'
+                    : 'text-[15.5px] sm:text-[17.5px] font-bold leading-snug';
                 const fontOpcion =
                   nivelIzq === 'muy_denso'
-                    ? 'text-xs sm:text-[12.5px] leading-snug'
+                    ? 'text-[13.5px] sm:text-sm leading-snug'
                     : nivelIzq === 'denso'
-                    ? 'text-xs sm:text-[13px] leading-snug'
-                    : 'text-[13px] sm:text-sm leading-snug';
+                    ? 'text-[13.5px] sm:text-[14.5px] leading-snug'
+                    : 'text-[14.5px] sm:text-[15.5px] leading-snug';
                 const paddingOpcion =
                   nivelIzq === 'muy_denso'
                     ? 'py-1 px-2'
@@ -1623,18 +1623,18 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                 const nivelDer = totalTextoDer > 850 ? 'muy_denso' : totalTextoDer > 480 ? 'denso' : 'estandar';
                 const fontArgumentacion =
                   nivelDer === 'muy_denso'
-                    ? 'text-xs sm:text-[12.5px] leading-relaxed'
+                    ? 'text-[13.5px] sm:text-sm leading-relaxed'
                     : nivelDer === 'denso'
-                    ? 'text-[13px] sm:text-[13.5px] leading-relaxed'
-                    : 'text-sm sm:text-[14.5px] leading-relaxed';
+                    ? 'text-[14.5px] sm:text-[15px] leading-relaxed'
+                    : 'text-[15.5px] sm:text-base leading-relaxed';
                 const fontEjemplo =
                   nivelDer === 'muy_denso'
-                    ? 'text-xs sm:text-[12.5px] leading-snug'
+                    ? 'text-[13.5px] sm:text-sm leading-snug'
                     : nivelDer === 'denso'
-                    ? 'text-xs sm:text-[13px] leading-snug'
-                    : 'text-[13px] sm:text-sm leading-relaxed';
+                    ? 'text-[13.5px] sm:text-[14.5px] leading-snug'
+                    : 'text-[14.5px] sm:text-[15.5px] leading-relaxed';
                 const fontDistractores =
-                  nivelDer === 'muy_denso' ? 'text-xs leading-snug' : 'text-xs sm:text-[13px] leading-snug';
+                  nivelDer === 'muy_denso' ? 'text-[13.5px] leading-snug' : 'text-[13.5px] sm:text-[14.5px] leading-snug';
 
                 return (
                   <div className="p-2.5 sm:p-3.5 flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-2 gap-3.5 min-h-0 text-slate-700 dark:text-slate-300">
@@ -1643,12 +1643,12 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                       {/* Enunciado de la Pregunta */}
                       <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 space-y-1 shrink-0">
                         <div className="flex items-center justify-between">
-                          <span className="text-[11.5px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                          <span className="text-[13px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                             <i className="fa-solid fa-circle-question text-indigo-500"></i>
                             Pregunta #{idxActual >= 0 ? idxActual + 1 : 1} de {totalPreguntas}
                           </span>
                           <span
-                            className={`text-[11px] font-black uppercase px-2 py-0.5 rounded-full font-mono ${
+                            className={`text-[12.5px] font-black uppercase px-2 py-0.5 rounded-full font-mono ${
                               !respU
                                 ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
                                 : acierto
@@ -1676,41 +1676,41 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                               : 'border-rose-300 dark:border-rose-800 bg-rose-50/60 dark:bg-rose-950/30'
                           }`}
                         >
-                          <span className="text-[11px] font-black uppercase tracking-wider block text-slate-500 mb-0.5">
+                          <span className="text-[12.5px] font-black uppercase tracking-wider block text-slate-500 mb-0.5">
                             Tu Selección
                           </span>
                           {respU ? (
                             <div>
                               <span
-                                className={`font-black text-[13px] inline-flex items-center gap-1 ${
+                                className={`font-black text-[14.5px] inline-flex items-center gap-1 ${
                                   acierto ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'
                                 }`}
                               >
                                 <i className={acierto ? 'fa-solid fa-check' : 'fa-solid fa-xmark'}></i>
                                 Opción {respU})
                               </span>
-                              <p className="text-xs text-slate-800 dark:text-slate-200 leading-tight font-medium line-clamp-2 mt-0.5">
+                              <p className="text-[13.5px] text-slate-800 dark:text-slate-200 leading-tight font-medium line-clamp-2 mt-0.5">
                                 {opcU?.texto}
                               </p>
                             </div>
                           ) : (
-                            <p className="text-xs text-slate-400 italic">No contestada (en blanco)</p>
+                            <p className="text-[13.5px] text-slate-400 italic">No contestada (en blanco)</p>
                           )}
                         </div>
 
                         {/* Clave Oficial del Tribunal */}
                         <div className="p-2 sm:p-2.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30">
-                          <span className="text-[11px] font-black uppercase tracking-wider block text-emerald-800 dark:text-emerald-300 mb-0.5 flex items-center gap-1">
+                          <span className="text-[12.5px] font-black uppercase tracking-wider block text-emerald-800 dark:text-emerald-300 mb-0.5 flex items-center gap-1">
                             <i className="fa-solid fa-certificate text-emerald-600"></i>
                             Clave Oficial del Tribunal
                           </span>
                           {opcCorr && (
                             <div>
-                              <span className="font-black text-[13px] text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1">
+                              <span className="font-black text-[14.5px] text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1">
                                 <i className="fa-solid fa-shield-halved text-emerald-600"></i>
                                 Opción {opcCorr.id}) Correcta
                               </span>
-                              <p className="text-xs text-emerald-950 dark:text-emerald-100 leading-tight font-semibold line-clamp-2 mt-0.5">
+                              <p className="text-[13.5px] text-emerald-950 dark:text-emerald-100 leading-tight font-semibold line-clamp-2 mt-0.5">
                                 {opcCorr.texto}
                               </p>
                             </div>
@@ -1720,36 +1720,36 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
 
                       {/* Sello de Origen: Convocatoria Oficial o Singularidad Inédita */}
                       {refConvAlmacen ? (
-                        <div className="py-1 px-2.5 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-[11.5px] text-amber-950 dark:text-amber-200 flex items-center justify-between gap-1.5 shrink-0">
+                        <div className="py-1 px-2.5 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-[13px] text-amber-950 dark:text-amber-200 flex items-center justify-between gap-1.5 shrink-0">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="h-4.5 w-4.5 rounded bg-amber-600 text-white flex items-center justify-center text-[10px] shrink-0">
+                            <span className="h-5 w-5 rounded bg-amber-600 text-white flex items-center justify-center text-[11px] shrink-0">
                               <i className="fa-solid fa-landmark-flag"></i>
                             </span>
                             <span className="font-bold truncate">
                               {norma} ·{' '}
-                              <span className="font-mono text-[10.5px] text-amber-800 dark:text-amber-300 font-semibold">
+                              <span className="font-mono text-xs text-amber-800 dark:text-amber-300 font-semibold">
                                 {refConvAlmacen}
                               </span>
                             </span>
                           </div>
-                          <span className="text-[10px] font-black uppercase px-1.5 py-0.2 rounded bg-amber-200 dark:bg-amber-900 text-amber-900 dark:text-amber-100 font-mono border border-amber-400 dark:border-amber-700 shrink-0">
+                          <span className="text-[11.5px] font-black uppercase px-1.5 py-0.2 rounded bg-amber-200 dark:bg-amber-900 text-amber-900 dark:text-amber-100 font-mono border border-amber-400 dark:border-amber-700 shrink-0">
                             Convocatoria Oficial
                           </span>
                         </div>
                       ) : (
-                        <div className="py-1 px-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 text-[11.5px] text-emerald-950 dark:text-emerald-200 flex items-center justify-between gap-1.5 shrink-0">
+                        <div className="py-1 px-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 text-[13px] text-emerald-950 dark:text-emerald-200 flex items-center justify-between gap-1.5 shrink-0">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="h-4.5 w-4.5 rounded bg-emerald-600 text-white flex items-center justify-center text-[10px] shrink-0">
+                            <span className="h-5 w-5 rounded bg-emerald-600 text-white flex items-center justify-center text-[11px] shrink-0">
                               <i className="fa-solid fa-fingerprint"></i>
                             </span>
                             <span className="font-bold truncate">
                               Certificado de Singularidad Inédita ({norma}) ·{' '}
-                              <span className="font-mono text-[10.5px] text-emerald-800 dark:text-emerald-300 font-normal">
+                              <span className="font-mono text-xs text-emerald-800 dark:text-emerald-300 font-normal">
                                 {codigoInedita}
                               </span>
                             </span>
                           </div>
-                          <span className="text-[10px] font-black uppercase px-1.5 py-0.2 rounded bg-emerald-200 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-100 font-mono border border-emerald-400 dark:border-emerald-700 shrink-0">
+                          <span className="text-[11.5px] font-black uppercase px-1.5 py-0.2 rounded bg-emerald-200 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-100 font-mono border border-emerald-400 dark:border-emerald-700 shrink-0">
                             0% Clones
                           </span>
                         </div>
@@ -1758,7 +1758,7 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                       {/* Desglose y Confrontación de las 4 Opciones con aspa rojo (✗) en erróneas */}
                       {opciones && opciones.length > 0 && (
                         <div className="space-y-1.5 flex-1 min-h-0">
-                          <span className="text-[11px] font-black uppercase tracking-wider text-slate-500 block">
+                          <span className="text-[12.5px] font-black uppercase tracking-wider text-slate-500 block">
                             Desglose y Confrontación de las 4 Opciones:
                           </span>
                           <div className="space-y-1.5">
@@ -1776,7 +1776,7 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                   <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-start gap-1.5 min-w-0 flex-1">
                                       <span
-                                        className={`h-5 w-5 rounded flex items-center justify-center font-mono font-black text-[11px] shrink-0 mt-0.5 ${
+                                        className={`h-5.5 w-5.5 rounded flex items-center justify-center font-mono font-black text-[12.5px] shrink-0 mt-0.5 ${
                                           esCorrecta
                                             ? 'bg-emerald-600 text-white'
                                             : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
@@ -1787,14 +1787,14 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                       <div className="min-w-0 flex items-start gap-1.5 flex-1">
                                         {!esCorrecta ? (
                                           <span
-                                            className="text-rose-600 dark:text-rose-400 font-black text-sm sm:text-base leading-none shrink-0 mt-0.5 select-none"
+                                            className="text-rose-600 dark:text-rose-400 font-black text-[15.5px] sm:text-[17.5px] leading-none shrink-0 mt-0.5 select-none"
                                             title="Opción errónea (distractor)"
                                           >
                                             ✗
                                           </span>
                                         ) : (
                                           <span
-                                            className="text-emerald-600 dark:text-emerald-400 font-black text-sm sm:text-base leading-none shrink-0 mt-0.5 select-none"
+                                            className="text-emerald-600 dark:text-emerald-400 font-black text-[15.5px] sm:text-[17.5px] leading-none shrink-0 mt-0.5 select-none"
                                             title="Opción correcta conforme a ley"
                                           >
                                             ✓
@@ -1812,17 +1812,17 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                       </div>
                                     </div>
                                     {esCorrecta ? (
-                                      <span className="text-[10px] font-black uppercase px-1.5 py-0.2 rounded font-mono bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 shrink-0">
+                                      <span className="text-[11.5px] font-black uppercase px-1.5 py-0.2 rounded font-mono bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 shrink-0">
                                         ✓ Conforme a Ley
                                       </span>
                                     ) : (
-                                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.2 rounded font-mono bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400 shrink-0">
+                                      <span className="text-[11.5px] font-bold uppercase px-1.5 py-0.2 rounded font-mono bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400 shrink-0">
                                         Distractor
                                       </span>
                                     )}
                                   </div>
                                   {opc.explicacion && (
-                                    <p className="text-[11.5px] text-slate-500 dark:text-slate-400 pl-6.5 mt-0.5 leading-tight">
+                                    <p className="text-[13px] text-slate-500 dark:text-slate-400 pl-6.5 mt-0.5 leading-tight">
                                       {opc.explicacion}
                                     </p>
                                   )}
@@ -1834,14 +1834,14 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                       )}
                     </div>
 
-                    {/* COLUMNA DERECHA: 50% de la ventana horizontalmente con tipografía adaptativa */}
+                    {/* COLUMNA DERECHA: 50% de la ventana horizontalmente con tipografía adaptativa (+1pt) */}
                     <div className="flex flex-col gap-2.5 overflow-y-auto pr-1.5 scrollbar-thin">
                       <div className="flex flex-col gap-2 min-h-0 text-slate-700 dark:text-slate-300">
                         {/* CUADRO 1: ARGUMENTACIÓN LEGAL Y FUNDAMENTACIÓN BOE (Ámbar / Dorado) */}
                         <div className="p-2.5 sm:p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/80 space-y-1.5 shadow-2xs shrink-0">
                           <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-amber-200/80 dark:border-amber-800/60 pb-1">
-                            <span className="text-[13px] font-black uppercase tracking-wider text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-                              <i className="fa-solid fa-scale-balanced text-amber-600 dark:text-amber-400 text-xs"></i>
+                            <span className="text-[14.5px] font-black uppercase tracking-wider text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                              <i className="fa-solid fa-scale-balanced text-amber-600 dark:text-amber-400 text-[13.5px]"></i>
                               1. Argumentación Legal y Fundamentación BOE
                             </span>
                             <div className="flex items-center gap-1.5">
@@ -1849,19 +1849,19 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                 href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+                                className="text-[13.5px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
                                 title={`Abrir ${norma} ${articulo} en el BOE oficial`}
                               >
-                                <i className="fa-solid fa-scale-balanced text-amber-700 dark:text-amber-300 text-[10px]"></i>
+                                <i className="fa-solid fa-scale-balanced text-amber-700 dark:text-amber-300 text-[11.5px]"></i>
                                 <span>{norma} {articulo ? `• ${articulo}` : ''}</span>
-                                <i className="fa-solid fa-arrow-up-right-from-square text-[9px] text-amber-600 dark:text-amber-400"></i>
+                                <i className="fa-solid fa-arrow-up-right-from-square text-[10.5px] text-amber-600 dark:text-amber-400"></i>
                               </a>
                             </div>
                           </div>
 
                           <div className="p-2 sm:p-2.5 rounded-lg bg-white/95 dark:bg-slate-900/90 border border-amber-200 dark:border-amber-800/60 leading-relaxed font-serif italic relative shadow-2xs">
                             <span className="text-xl text-amber-400 dark:text-amber-600 font-serif leading-none absolute -top-1 left-1 select-none">“</span>
-                            <p className={`pl-4 font-medium whitespace-pre-line max-h-24 overflow-y-auto pr-1 scrollbar-thin ${fontArgumentacion}`}>
+                            <p className={`pl-4 font-medium whitespace-pre-line max-h-28 overflow-y-auto pr-1 scrollbar-thin ${fontArgumentacion}`}>
                               {argumentacionLegal
                                 ? renderizarTextoConEnlacesBOE(argumentacionLegal, {
                                     norma,
@@ -1911,17 +1911,17 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                         {/* CUADRO 2: EJEMPLO PRÁCTICO Y APLICACIÓN AL CASO (Azul / Cielo) */}
                         <div className="p-2.5 sm:p-3 rounded-xl bg-sky-50/80 dark:bg-sky-950/40 border border-sky-300 dark:border-sky-700/80 space-y-1 shadow-2xs shrink-0">
                           <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-sky-200/80 dark:border-sky-800/60 pb-1">
-                            <span className="text-[13px] font-black uppercase tracking-wider text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
-                              <i className="fa-solid fa-lightbulb text-sky-600 dark:text-sky-400 text-xs"></i>
+                            <span className="text-[14.5px] font-black uppercase tracking-wider text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                              <i className="fa-solid fa-lightbulb text-sky-600 dark:text-sky-400 text-[13.5px]"></i>
                               2. Ejemplo Práctico y Aplicación al Caso Concreto
                             </span>
-                            <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-900/60 text-sky-900 dark:text-sky-200 border border-sky-300 dark:border-sky-700">
+                            <span className="text-[13.5px] font-mono font-bold px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-900/60 text-sky-900 dark:text-sky-200 border border-sky-300 dark:border-sky-700">
                               Resolución y Protocolo
                             </span>
                           </div>
 
                           <div className="p-2 sm:p-2.5 rounded-lg bg-white/95 dark:bg-slate-900/90 border border-sky-200 dark:border-sky-800/60 leading-relaxed relative shadow-2xs">
-                            <p className={`whitespace-pre-line font-sans font-normal max-h-20 overflow-y-auto pr-1 scrollbar-thin ${fontEjemplo}`}>
+                            <p className={`whitespace-pre-line font-sans font-normal max-h-24 overflow-y-auto pr-1 scrollbar-thin ${fontEjemplo}`}>
                               {ejemploPractico ? (
                                 renderizarTextoConEnlacesBOE(ejemploPractico, {
                                   norma,
@@ -1930,7 +1930,7 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                   textoRespaldo: preg.enunciado,
                                 })
                               ) : (
-                                <span className="italic text-slate-400 dark:text-slate-500 text-[13px]">
+                                <span className="italic text-slate-400 dark:text-slate-500 text-[14.5px]">
                                   En este supuesto, la aplicación directa de{' '}
                                   <a
                                     href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
@@ -1939,7 +1939,7 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                     className="font-bold underline text-sky-800 dark:text-sky-300 inline-flex items-center gap-0.5"
                                   >
                                     {norma}{articulo ? ` (${articulo})` : ''}
-                                    <i className="fa-solid fa-arrow-up-right-from-square text-[8px] ml-0.5"></i>
+                                    <i className="fa-solid fa-arrow-up-right-from-square text-[9.5px] ml-0.5"></i>
                                   </a>{' '}
                                   determina que la opción {opcCorr ? opcCorr.id + ')' : 'correcta'} es la única que se ajusta plenamente al régimen jurídico establecido.
                                 </span>
@@ -1951,18 +1951,18 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                         {/* CUADRO 3: ANÁLISIS DE DISTRACTORES (ERRORES Y TRAMPAS DEL TRIBUNAL) */}
                         <div className="p-2.5 sm:p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800/80 space-y-1 shadow-2xs shrink-0">
                           <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-rose-200/80 dark:border-rose-900/60 pb-1">
-                            <span className="text-[13px] font-black uppercase tracking-wider text-rose-900 dark:text-rose-200 flex items-center gap-1.5">
-                              <i className="fa-solid fa-arrows-rotate text-rose-600 dark:text-rose-400 text-xs"></i>
+                            <span className="text-[14.5px] font-black uppercase tracking-wider text-rose-900 dark:text-rose-200 flex items-center gap-1.5">
+                              <i className="fa-solid fa-arrows-rotate text-rose-600 dark:text-rose-400 text-[13.5px]"></i>
                               3. Análisis de Distractores / Intercambio de Términos
                             </span>
-                            <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-900/60 text-rose-900 dark:text-rose-200 border border-rose-300 dark:border-rose-800">
+                            <span className="text-[12.5px] font-mono font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-900/60 text-rose-900 dark:text-rose-200 border border-rose-300 dark:border-rose-800">
                               distractor:
                             </span>
                           </div>
 
                           <div className="p-2 sm:p-2.5 rounded-lg bg-white/95 dark:bg-slate-900/90 border border-rose-200 dark:border-rose-900/60 leading-relaxed min-h-[36px] flex items-center shadow-2xs">
                             {analisisDistractoresAMostrar ? (
-                              <div className="w-full space-y-1.5 max-h-20 overflow-y-auto pr-1 scrollbar-thin">
+                              <div className="w-full space-y-1.5 max-h-24 overflow-y-auto pr-1 scrollbar-thin">
                                 {analisisDistractoresAMostrar.split('\n').filter(Boolean).map((linea, lIdx) => {
                                   const coincideLetra = linea.match(/^(?:[\-\*\•\s]+)?([A-Da-d])[\s\:\)\.\-]+(.*)$/);
                                   const textoDistractor = (coincideLetra ? coincideLetra[2] : linea)
@@ -1970,10 +1970,10 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                     .replace(/\s*\]$/, '')
                                     .trim();
                                   return (
-                                    <div key={lIdx} className="flex items-start gap-2 text-xs leading-snug">
+                                    <div key={lIdx} className="flex items-start gap-2 text-[13.5px] leading-snug">
                                       {coincideLetra ? (
                                         <>
-                                          <span className="h-5 w-5 rounded-md bg-rose-100 dark:bg-rose-900/70 text-rose-800 dark:text-rose-200 font-mono font-black text-[11px] flex items-center justify-center shrink-0 border border-rose-300 dark:border-rose-700">
+                                          <span className="h-5.5 w-5.5 rounded-md bg-rose-100 dark:bg-rose-900/70 text-rose-800 dark:text-rose-200 font-mono font-black text-[12.5px] flex items-center justify-center shrink-0 border border-rose-300 dark:border-rose-700">
                                             {coincideLetra[1].toUpperCase()}
                                           </span>
                                           <p className={`text-slate-800 dark:text-slate-200 font-medium ${fontDistractores}`}>
@@ -1991,7 +1991,7 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                               </div>
                             ) : (
                               <div className="w-full text-center py-1">
-                                <span className="italic text-slate-400 dark:text-slate-500 text-xs">
+                                <span className="italic text-slate-400 dark:text-slate-500 text-[13.5px]">
                                   (Cuadro vacío: Sin análisis de distractores en la plantilla TXT del examen)
                                 </span>
                               </div>
@@ -2004,26 +2004,26 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                           {/* CUADRO 4: HISTORIAL DE CONVOCATORIAS OFICIALES / SINGULARIDAD INÉDITA */}
                           <div className="p-2 sm:p-2.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800/80 space-y-1 shadow-2xs flex flex-col justify-between">
                             <div className="flex items-center justify-between gap-1 border-b border-emerald-200/80 dark:border-emerald-900/60 pb-1">
-                              <span className="text-xs font-black uppercase tracking-wider text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5 truncate">
-                                <i className="fa-solid fa-landmark-flag text-emerald-600 dark:text-emerald-400 text-xs"></i>
+                              <span className="text-[13.5px] font-black uppercase tracking-wider text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5 truncate">
+                                <i className="fa-solid fa-landmark-flag text-emerald-600 dark:text-emerald-400 text-[13.5px]"></i>
                                 4. Convocatorias
                               </span>
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800">
+                              <span className="text-[11.5px] font-mono font-bold px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-800">
                                 convocatoria:
                               </span>
                             </div>
 
-                            <div className="p-1.5 sm:p-2 rounded-lg bg-white/95 dark:bg-slate-900/90 border border-emerald-200 dark:border-emerald-900/60 text-xs text-slate-800 dark:text-slate-100 leading-snug min-h-[34px] flex items-center shadow-2xs">
+                            <div className="p-1.5 sm:p-2 rounded-lg bg-white/95 dark:bg-slate-900/90 border border-emerald-200 dark:border-emerald-900/60 text-[13.5px] text-slate-800 dark:text-slate-100 leading-snug min-h-[36px] flex items-center shadow-2xs">
                               {convocatoriasAMostrar ? (
                                 <div className="flex items-center gap-1 flex-wrap">
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/70 text-emerald-900 dark:text-emerald-100 text-xs font-bold font-mono border border-emerald-300 dark:border-emerald-700">
-                                    <i className="fa-solid fa-calendar-check text-emerald-600 dark:text-emerald-400 text-[10px]"></i>
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/70 text-emerald-900 dark:text-emerald-100 text-[13.5px] font-bold font-mono border border-emerald-300 dark:border-emerald-700">
+                                    <i className="fa-solid fa-calendar-check text-emerald-600 dark:text-emerald-400 text-[11.5px]"></i>
                                     {convocatoriasAMostrar}
                                   </span>
                                 </div>
                               ) : (
                                 <div className="w-full text-center py-0.5">
-                                  <span className="italic text-slate-400 dark:text-slate-500 text-[11.5px]">
+                                  <span className="italic text-slate-400 dark:text-slate-500 text-[13px]">
                                     (Cuadro vacío)
                                   </span>
                                 </div>
@@ -2034,23 +2034,23 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                           {/* CUADRO 5: regla mnemotécnica */}
                           <div className="p-2 sm:p-2.5 rounded-xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 space-y-1 shadow-2xs flex flex-col justify-between">
                             <div className="flex items-center justify-between gap-1 border-b border-slate-200 dark:border-slate-700/80 pb-1">
-                              <span className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-100 flex items-center gap-1.5 truncate">
-                                <i className="fa-solid fa-brain text-indigo-500 text-xs"></i>
+                              <span className="text-[13.5px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-100 flex items-center gap-1.5 truncate">
+                                <i className="fa-solid fa-brain text-indigo-500 text-[13.5px]"></i>
                                 5. Mnemotécnica
                               </span>
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600">
+                              <span className="text-[11.5px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600">
                                 TXT
                               </span>
                             </div>
 
-                            <div className="p-1.5 sm:p-2 rounded-lg bg-gradient-to-r from-slate-50 via-sky-50/30 to-slate-100 dark:from-slate-850 dark:via-slate-850 dark:to-slate-900 border border-slate-300/80 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 min-h-[34px] flex items-center shadow-inner">
+                            <div className="p-1.5 sm:p-2 rounded-lg bg-gradient-to-r from-slate-50 via-sky-50/30 to-slate-100 dark:from-slate-850 dark:via-slate-850 dark:to-slate-900 border border-slate-300/80 dark:border-slate-700 text-[13.5px] text-slate-900 dark:text-slate-100 min-h-[36px] flex items-center shadow-inner">
                               {reglaMnemotecnicaAMostrar ? (
-                                <p className="whitespace-pre-line font-mono font-bold leading-tight text-slate-900 dark:text-slate-100 text-[12.5px] max-h-16 overflow-y-auto scrollbar-thin">
+                                <p className="whitespace-pre-line font-mono font-bold leading-tight text-slate-900 dark:text-slate-100 text-sm max-h-20 overflow-y-auto scrollbar-thin">
                                   {reglaMnemotecnicaAMostrar}
                                 </p>
                               ) : (
                                 <div className="w-full text-center py-0.5">
-                                  <span className="italic text-slate-400 dark:text-slate-500 text-[11.5px]">
+                                  <span className="italic text-slate-400 dark:text-slate-500 text-[13px]">
                                     (Cuadro vacío)
                                   </span>
                                 </div>
@@ -2063,31 +2063,31 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                         <div className="p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/80 space-y-1.5 shadow-2xs shrink-0">
                           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
-                              <div className="h-7 w-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-xs shrink-0 shadow-xs">
+                              <div className="h-7 w-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-[13.5px] shrink-0 shadow-xs">
                                 <i className="fa-solid fa-bookmark"></i>
                               </div>
                               <div className="min-w-0">
-                                <h4 className="text-[13px] font-black text-slate-900 dark:text-white leading-tight truncate">
+                                <h4 className="text-[14.5px] font-black text-slate-900 dark:text-white leading-tight truncate">
                                   Banco de Preguntas Relevantes (Almacén)
                                 </h4>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 truncate">
                                   ✓ Pregunta registrada en el banco de preguntas ({esFallada ? 'Fallada en test' : 'Acertada / Relevante'})
                                 </p>
                               </div>
                             </div>
 
                             <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto justify-end shrink-0">
-                              <span className="py-1.5 px-2.5 rounded-lg text-[13px] font-bold flex items-center gap-1 bg-emerald-600 text-white shadow-xs">
-                                <i className="fa-solid fa-circle-check text-[10px]"></i>
+                              <span className="py-1.5 px-2.5 rounded-lg text-[14.5px] font-bold flex items-center gap-1 bg-emerald-600 text-white shadow-xs">
+                                <i className="fa-solid fa-circle-check text-[11.5px]"></i>
                                 <span>✓ Guardada en Almacén</span>
                               </span>
                             </div>
                           </div>
 
                           {/* Relación con leyes y normas BOE */}
-                          <div className="pt-1.5 border-t border-indigo-100 dark:border-indigo-900/60 flex items-center justify-between flex-wrap gap-1.5 text-xs">
+                          <div className="pt-1.5 border-t border-indigo-100 dark:border-indigo-900/60 flex items-center justify-between flex-wrap gap-1.5 text-[13.5px]">
                             <div className="flex items-center gap-1 flex-wrap">
-                              <span className="text-[11px] font-black uppercase text-slate-400 font-mono">
+                              <span className="text-[12.5px] font-black uppercase text-slate-400 font-mono">
                                 Leyes:
                               </span>
                               {preg.leyesRelacionadas && preg.leyesRelacionadas.length > 0 ? (
@@ -2097,11 +2097,11 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                     href={obtenerUrlBOEParaNorma(l)}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 py-0.5 px-2 rounded-md bg-white hover:bg-amber-50 dark:bg-slate-800 dark:hover:bg-amber-950/40 border border-indigo-200 hover:border-amber-400 dark:border-indigo-800 text-[11px] text-indigo-800 dark:text-indigo-200 hover:text-amber-900 dark:hover:text-amber-300 font-medium font-mono transition-colors shadow-2xs"
+                                    className="inline-flex items-center gap-1 py-0.5 px-2 rounded-md bg-white hover:bg-amber-50 dark:bg-slate-800 dark:hover:bg-amber-950/40 border border-indigo-200 hover:border-amber-400 dark:border-indigo-800 text-[12.5px] text-indigo-800 dark:text-indigo-200 hover:text-amber-900 dark:hover:text-amber-300 font-medium font-mono transition-colors shadow-2xs"
                                     title={`Consultar ${l} en el BOE oficial`}
                                   >
                                     <span>{l}</span>
-                                    <i className="fa-solid fa-arrow-up-right-from-square text-[8px] text-amber-600 dark:text-amber-400"></i>
+                                    <i className="fa-solid fa-arrow-up-right-from-square text-[9.5px] text-amber-600 dark:text-amber-400"></i>
                                   </a>
                                 ))
                               ) : (
@@ -2109,11 +2109,11 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                   href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-1 py-0.5 px-2 rounded-md bg-white hover:bg-amber-50 dark:bg-slate-800 dark:hover:bg-amber-950/40 border border-indigo-200 hover:border-amber-400 dark:border-indigo-800 text-[11px] text-indigo-800 dark:text-indigo-200 hover:text-amber-900 dark:hover:text-amber-300 font-bold font-mono transition-colors shadow-2xs"
+                                  className="inline-flex items-center gap-1 py-0.5 px-2 rounded-md bg-white hover:bg-amber-50 dark:bg-slate-800 dark:hover:bg-amber-950/40 border border-indigo-200 hover:border-amber-400 dark:border-indigo-800 text-[12.5px] text-indigo-800 dark:text-indigo-200 hover:text-amber-900 dark:hover:text-amber-300 font-bold font-mono transition-colors shadow-2xs"
                                   title={`Consultar ${norma} en el BOE oficial`}
                                 >
                                   <span>{norma}</span>
-                                  <i className="fa-solid fa-arrow-up-right-from-square text-[8px] text-amber-600 dark:text-amber-400"></i>
+                                  <i className="fa-solid fa-arrow-up-right-from-square text-[9.5px] text-amber-600 dark:text-amber-400"></i>
                                 </a>
                               )}
                             </div>
@@ -2121,9 +2121,9 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setItemParaSelectorLeyesDirecto(preg)}
-                              className="text-[11.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                              className="text-[13px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
                             >
-                              <i className="fa-solid fa-plus text-[8px]"></i>
+                              <i className="fa-solid fa-plus text-[9.5px]"></i>
                               <span>Vincular leyes</span>
                             </button>
                           </div>
@@ -2146,9 +2146,9 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                         setPreguntaParaJustificacion(preguntasDelAlmacen[idxActual - 1]);
                       }
                     }}
-                    className="py-2 px-3.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 text-[13px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
+                    className="py-2 px-3.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 text-[14.5px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
                   >
-                    <i className="fa-solid fa-chevron-left text-[9px]"></i>
+                    <i className="fa-solid fa-chevron-left text-[10.5px]"></i>
                     <span>Anterior</span>
                   </button>
 
@@ -2161,17 +2161,17 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                         setPreguntaParaJustificacion(preguntasDelAlmacen[idxActual + 1]);
                       }
                     }}
-                    className={`py-2 px-4 rounded-xl text-[13px] font-bold flex items-center gap-1.5 transition-all ${
+                    className={`py-2 px-4 rounded-xl text-[14.5px] font-bold flex items-center gap-1.5 transition-all ${
                       idxActual >= totalPreguntas - 1
                         ? 'opacity-50 cursor-not-allowed bg-slate-200 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-400'
                         : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer'
                     }`}
                   >
                     <span>Siguiente</span>
-                    <i className="fa-solid fa-chevron-right text-[9px]"></i>
+                    <i className="fa-solid fa-chevron-right text-[10.5px]"></i>
                   </button>
 
-                  <span className="text-[13px] font-mono text-slate-500 dark:text-slate-400 pl-1">
+                  <span className="text-[14.5px] font-mono text-slate-500 dark:text-slate-400 pl-1">
                     Pregunta {idxActual >= 0 ? idxActual + 1 : 1} de {totalPreguntas} en el Almacén
                   </span>
                 </div>
@@ -2179,7 +2179,7 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setPreguntaParaJustificacion(null)}
-                  className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-bold text-[13px] transition-colors cursor-pointer shadow-xs"
+                  className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-bold text-[14.5px] transition-colors cursor-pointer shadow-xs"
                 >
                   Cerrar Justificación
                 </button>

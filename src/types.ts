@@ -230,6 +230,7 @@ export interface ExamenCompleto {
   preguntas: PreguntaExamen[];
   resultado?: ResultadoExamen;
   anotaciones?: AnotacionResaltado[];
+  importante?: boolean; // Marcado con estrella como test importante / relevante para filtrado rápido
 }
 
 export interface ConvocatoriaCorteC1 {
@@ -284,6 +285,7 @@ export interface FormatoExamenJSONOficial {
   tematicas?: string[];
   fuenteOficial?: string;
   leyesBOEAplicadas?: string[];
+  importante?: boolean;
   preguntas: {
     id: number;
     enunciado: string;

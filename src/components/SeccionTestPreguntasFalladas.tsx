@@ -1144,15 +1144,15 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
         {preguntaEnModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-xs animate-in fade-in duration-150">
             <div className="bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-700 rounded-2xl w-full max-w-[1780px] h-[92vh] flex flex-col overflow-hidden shadow-2xl">
-              {/* Cabecera oscura con versión v2.8 */}
+              {/* Cabecera oscura */}
               <div className="bg-slate-950 text-white px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 border-b border-slate-800">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center text-indigo-300 shrink-0">
-                    <i className="fa-solid fa-scale-balanced text-sm"></i>
+                    <i className="fa-solid fa-scale-balanced text-[15.5px]"></i>
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] uppercase font-mono">
+                      <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[11.5px] uppercase font-mono">
                         JUSTIFICACIÓN OFICIAL BOE
                       </span>
                       {(() => {
@@ -1168,23 +1168,23 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                         );
                         if (refConvModalFallo) {
                           return (
-                            <span className="px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40 font-mono text-[10px] font-bold flex items-center gap-1">
-                              <i className="fa-solid fa-landmark-flag text-[9px]"></i>
+                            <span className="px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40 font-mono text-[11.5px] font-bold flex items-center gap-1">
+                              <i className="fa-solid fa-landmark-flag text-[10.5px]"></i>
                               <span>{formatearBadgeConvocatoriaOficial(refConvModalFallo)}</span>
                             </span>
                           );
                         }
                         return (
-                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono text-[10px] font-bold">
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono text-[11.5px] font-bold">
                             REPASO DE FALLOS · {preguntaEnModal.codigoInedita || 'INED'}
                           </span>
                         );
                       })()}
-                      <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 font-mono text-[10px] font-black">
+                      <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 font-mono text-[11.5px] font-black">
                         v2.8 Actualizada
                       </span>
                     </div>
-                    <h3 className="text-sm sm:text-base font-black text-white truncate mt-0.5">
+                    <h3 className="text-[15.5px] sm:text-[17.5px] font-black text-white truncate mt-0.5">
                       {obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo)} ·{' '}
                       <span className="text-indigo-300">
                         {preguntaEnModal.justificacionLegal?.articulo || 'Artículo aplicable'}
@@ -1202,33 +1202,33 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 shadow-xs transition-all"
+                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[13.5px] font-black flex items-center gap-1.5 shadow-xs transition-all"
                   >
                     <span>Abrir en BOE</span>
-                    <i className="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                    <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px]"></i>
                   </a>
                   <button
                     type="button"
                     onClick={() => setPreguntaModalJustificacion(null)}
-                    className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-sm cursor-pointer"
+                    className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-[15.5px] cursor-pointer"
                   >
                     <i className="fa-solid fa-xmark"></i>
                   </button>
                 </div>
               </div>
 
-              {/* Cuerpo 50% / 50% en horizontal */}
+              {/* Cuerpo 50% / 50% en horizontal (+1pt) */}
               <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800 overflow-hidden">
                 {/* MITAD IZQUIERDA (50%): Enunciado y Desglose de las 4 opciones con aspa roja ✗ en erróneas */}
                 <div className="p-4 sm:p-5 overflow-y-auto flex flex-col justify-between gap-3 bg-slate-50/50 dark:bg-slate-900/50">
                   <div className="space-y-3">
                     <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xs space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-mono font-black uppercase text-indigo-600 dark:text-indigo-400">
+                        <span className="text-[12.5px] font-mono font-black uppercase text-indigo-600 dark:text-indigo-400">
                           PREGUNTA #{preguntaModalJustificacion! + 1} DE {testActivo.preguntas.length}
                         </span>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono font-black ${
+                          className={`px-2 py-0.5 rounded-full text-xs font-mono font-black ${
                             respEnModal === opcCorrectaModal?.id
                               ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
                               : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
@@ -1237,7 +1237,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                           {respEnModal === opcCorrectaModal?.id ? '✓ SUPERADA' : '✗ FALLADA / EN REPASO'}
                         </span>
                       </div>
-                      <p className="text-[15px] font-bold text-slate-900 dark:text-white leading-snug">
+                      <p className="text-[16.5px] font-bold text-slate-900 dark:text-white leading-snug">
                         {preguntaEnModal.enunciado}
                       </p>
                     </div>
@@ -1251,19 +1251,19 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                             : 'bg-rose-50/70 border-rose-300 dark:bg-rose-950/30 dark:border-rose-800'
                         }`}
                       >
-                        <span className="text-[10px] font-mono font-black uppercase block text-slate-500 dark:text-slate-400">
+                        <span className="text-[11.5px] font-mono font-black uppercase block text-slate-500 dark:text-slate-400">
                           TU SELECCIÓN
                         </span>
-                        <span className="text-[13.5px] font-black block mt-0.5">
+                        <span className="text-[15px] font-black block mt-0.5">
                           {respEnModal ? `Opción ${respEnModal})` : 'En blanco'}
                         </span>
                       </div>
 
                       <div className="p-3 rounded-xl border bg-emerald-50/70 border-emerald-300 dark:bg-emerald-950/30 dark:border-emerald-800">
-                        <span className="text-[10px] font-mono font-black uppercase block text-emerald-700 dark:text-emerald-400">
+                        <span className="text-[11.5px] font-mono font-black uppercase block text-emerald-700 dark:text-emerald-400">
                           CLAVE OFICIAL DEL TRIBUNAL
                         </span>
-                        <span className="text-[13.5px] font-black text-emerald-800 dark:text-emerald-300 block mt-0.5">
+                        <span className="text-[15px] font-black text-emerald-800 dark:text-emerald-300 block mt-0.5">
                           ✓ Opción {opcCorrectaModal?.id}) Correcta
                         </span>
                       </div>
@@ -1271,7 +1271,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
 
                     {/* Lista de las 4 opciones con aspa roja ✗ junto a cada opción errónea */}
                     <div className="space-y-2">
-                      <span className="text-[11px] font-mono font-black uppercase text-slate-500 block">
+                      <span className="text-[12.5px] font-mono font-black uppercase text-slate-500 block">
                         DESGLOSE Y CONFRONTACIÓN DE LAS 4 OPCIONES:
                       </span>
                       {preguntaEnModal.opciones.map((op) => {
@@ -1288,7 +1288,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex items-start gap-2.5">
                                 <span
-                                  className={`w-6 h-6 rounded-md font-mono text-xs font-black flex items-center justify-center shrink-0 mt-0.5 ${
+                                  className={`w-6 h-6 rounded-md font-mono text-[13.5px] font-black flex items-center justify-center shrink-0 mt-0.5 ${
                                     esCorr
                                       ? 'bg-emerald-600 text-white'
                                       : 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800'
@@ -1297,7 +1297,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                                   {op.id}
                                 </span>
                                 <p
-                                  className={`text-[13.5px] leading-snug ${
+                                  className={`text-[15px] leading-snug ${
                                     esCorr
                                       ? 'font-black text-emerald-950 dark:text-emerald-100'
                                       : 'font-medium text-slate-700 dark:text-slate-300'
@@ -1315,7 +1315,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                                 </p>
                               </div>
                               <span
-                                className={`px-2 py-0.5 rounded text-[9.5px] font-mono font-black shrink-0 ${
+                                className={`px-2 py-0.5 rounded text-[11px] font-mono font-black shrink-0 ${
                                   esCorr
                                     ? 'bg-emerald-200/80 text-emerald-900 dark:bg-emerald-900 dark:text-emerald-200'
                                     : 'bg-rose-50 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
@@ -1336,7 +1336,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                   {/* 1. Argumentación Legal BOE */}
                   <div className="p-3.5 rounded-2xl border-2 border-amber-300 dark:border-amber-700/80 bg-amber-50/40 dark:bg-amber-950/20 space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[12px] font-black uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                      <span className="text-[13.5px] font-black uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
                         <i className="fa-solid fa-scale-balanced text-amber-600"></i>
                         <span>1. ARGUMENTACIÓN LEGAL Y FUNDAMENTACIÓN BOE</span>
                       </span>
@@ -1348,16 +1348,16 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-2.5 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[11px] font-mono font-bold flex items-center gap-1"
+                        className="px-2.5 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[12.5px] font-mono font-bold flex items-center gap-1"
                       >
                         <span>
                           {obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo)} ·{' '}
                           {preguntaEnModal.justificacionLegal?.articulo || 'Art.'}
                         </span>
-                        <i className="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
+                        <i className="fa-solid fa-arrow-up-right-from-square text-[10.5px]"></i>
                       </a>
                     </div>
-                    <p className="text-[14px] italic text-slate-800 dark:text-slate-200 leading-relaxed bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-amber-200/80 dark:border-amber-800/60">
+                    <p className="text-[15.5px] italic text-slate-800 dark:text-slate-200 leading-relaxed bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-amber-200/80 dark:border-amber-800/60">
                       {renderizarTextoConEnlacesBOE(
                         preguntaEnModal.justificacionLegal?.fundamento ||
                           'Precepto oficial aplicable conforme a la literalidad de la norma publicada en el Boletín Oficial del Estado.',
@@ -1399,11 +1399,11 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
 
                   {/* 2. Ejemplo Práctico */}
                   <div className="p-3.5 rounded-2xl border border-sky-200 dark:border-sky-800 bg-sky-50/40 dark:bg-sky-950/20 space-y-1.5">
-                    <span className="text-[12px] font-black uppercase text-sky-900 dark:text-sky-300 flex items-center gap-1.5">
+                    <span className="text-[13.5px] font-black uppercase text-sky-900 dark:text-sky-300 flex items-center gap-1.5">
                       <i className="fa-solid fa-lightbulb text-sky-500"></i>
                       <span>2. EJEMPLO PRÁCTICO Y APLICACIÓN AL CASO CONCRETO</span>
                     </span>
-                    <p className="text-[13.5px] text-slate-700 dark:text-slate-200 leading-snug bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-sky-100 dark:border-sky-900">
+                    <p className="text-[15px] text-slate-700 dark:text-slate-200 leading-snug bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-sky-100 dark:border-sky-900">
                       {renderizarTextoConEnlacesBOE(
                         preguntaEnModal.ejemploPractico ||
                           'En la tramitación ordinaria ante el órgano competente, el funcionario auxiliar verifica el cumplimiento estricto del plazo y competencia fijados en este precepto antes de dictar o notificar la resolución.',
@@ -1419,11 +1419,11 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
 
                   {/* 3. Análisis de Distractores */}
                   <div className="p-3.5 rounded-2xl border border-rose-200 dark:border-rose-800/80 bg-rose-50/40 dark:bg-rose-950/20 space-y-1.5">
-                    <span className="text-[12px] font-black uppercase text-rose-900 dark:text-rose-300 flex items-center gap-1.5">
+                    <span className="text-[13.5px] font-black uppercase text-rose-900 dark:text-rose-300 flex items-center gap-1.5">
                       <i className="fa-solid fa-magnifying-glass-chart text-rose-500"></i>
                       <span>3. ANÁLISIS DE DISTRACTORES / TRAMPAS DEL TRIBUNAL</span>
                     </span>
-                    <p className="text-[13px] text-slate-700 dark:text-slate-200 leading-snug bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-rose-100 dark:border-rose-900">
+                    <p className="text-[14.5px] text-slate-700 dark:text-slate-200 leading-snug bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-rose-100 dark:border-rose-900">
                       {renderizarTextoConEnlacesBOE(
                         preguntaEnModal.analisisDistractores ||
                           'Las opciones marcadas con ✗ alteran plazos, órganos competentes o el sentido del silencio/recurso respecto a la redacción literal del artículo en el BOE.',
@@ -1439,11 +1439,11 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
 
                   {/* 4. Regla Mnemotécnica */}
                   <div className="p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-1.5">
-                    <span className="text-[12px] font-black uppercase text-indigo-900 dark:text-indigo-300 flex items-center gap-1.5">
+                    <span className="text-[13.5px] font-black uppercase text-indigo-900 dark:text-indigo-300 flex items-center gap-1.5">
                       <i className="fa-solid fa-brain text-indigo-500"></i>
                       <span>4. REGLA MNEMOTÉCNICA DE FIJACIÓN RÁPIDA</span>
                     </span>
-                    <p className="text-[13px] font-mono font-bold text-indigo-950 dark:text-indigo-200 bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-indigo-100 dark:border-indigo-900">
+                    <p className="text-[14.5px] font-mono font-bold text-indigo-950 dark:text-indigo-200 bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-indigo-100 dark:border-indigo-900">
                       {preguntaEnModal.reglaMnemotecnica ||
                         `[CLAVE ${opcCorrectaModal?.id}] Fijar artículo y literalidad exacta de ${obtenerNormaEfectivaDePregunta(
                           preguntaEnModal,
@@ -1455,7 +1455,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                   {/* 5. Vincular / Modificar Leyes y Temática de la Pregunta */}
                   <div className="p-3 rounded-2xl border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/50 dark:bg-indigo-950/30 flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] font-black uppercase text-slate-500 font-mono">
+                      <span className="text-[12.5px] font-black uppercase text-slate-500 font-mono">
                         LEYES / TEMÁTICA:
                       </span>
                       {(preguntaEnModal.leyesRelacionadas && preguntaEnModal.leyesRelacionadas.length > 0
@@ -1464,7 +1464,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                       ).map((l, i) => (
                         <span
                           key={i}
-                          className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-[11px] font-mono font-bold text-indigo-800 dark:text-indigo-200"
+                          className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-[12.5px] font-mono font-bold text-indigo-800 dark:text-indigo-200"
                         >
                           {l}
                         </span>
@@ -1473,9 +1473,9 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                     <button
                       type="button"
                       onClick={() => setPreguntaParaSelectorLeyes(preguntaEnModal)}
-                      className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                      className="text-[13.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
                     >
-                      <i className="fa-solid fa-plus text-[9px]"></i>
+                      <i className="fa-solid fa-plus text-[10.5px]"></i>
                       <span>Vincular leyes</span>
                     </button>
                   </div>
@@ -1484,13 +1484,13 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
 
               {/* Pie de ventana Justificación con versión actualizada */}
               <div className="px-4 py-2.5 bg-slate-100 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
-                <span className="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400">
+                <span className="text-[12.5px] font-mono font-bold text-slate-500 dark:text-slate-400">
                   Simulador C1 Normas & Supuestos · Versión v3.1 Actualizada
                 </span>
                 <button
                   type="button"
                   onClick={() => setPreguntaModalJustificacion(null)}
-                  className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-black cursor-pointer"
+                  className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-[13.5px] font-black cursor-pointer"
                 >
                   Cerrar Justificación
                 </button>

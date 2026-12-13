@@ -2877,7 +2877,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
             <div className="bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-700 rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
               <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="px-2.5 py-0.5 rounded bg-amber-400 text-slate-950 font-mono text-[11px] font-black uppercase">
+                  <span className="px-2.5 py-0.5 rounded bg-amber-400 text-slate-950 font-mono text-[12.5px] font-black uppercase">
                     JUSTIFICACIÓN OFICIAL BOE
                   </span>
                   {(() => {
@@ -2887,20 +2887,20 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                     );
                     if (refConvModalSim) {
                       return (
-                        <span className="px-2.5 py-0.5 rounded bg-amber-300 text-slate-950 font-mono text-[11px] font-black uppercase flex items-center gap-1">
-                          <i className="fa-solid fa-landmark-flag text-[10px]"></i>
+                        <span className="px-2.5 py-0.5 rounded bg-amber-300 text-slate-950 font-mono text-[12.5px] font-black uppercase flex items-center gap-1">
+                          <i className="fa-solid fa-landmark-flag text-[11.5px]"></i>
                           <span>{formatearBadgeConvocatoriaOficial(refConvModalSim)}</span>
                         </span>
                       );
                     }
                     return (
-                      <span className="px-2.5 py-0.5 rounded bg-emerald-400 text-slate-950 font-mono text-[11px] font-black uppercase flex items-center gap-1">
-                        <i className="fa-solid fa-shield-halved text-[10px]"></i>
+                      <span className="px-2.5 py-0.5 rounded bg-emerald-400 text-slate-950 font-mono text-[12.5px] font-black uppercase flex items-center gap-1">
+                        <i className="fa-solid fa-shield-halved text-[11.5px]"></i>
                         <span>Inédita: {preguntaEnModal.codigoInedita}</span>
                       </span>
                     );
                   })()}
-                  <span className="text-sm font-black">
+                  <span className="text-[15.5px] font-black">
                     {obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo)} ·{' '}
                     {preguntaEnModal.justificacionLegal?.articulo || 'Precepto aplicable'}
                   </span>
@@ -2914,30 +2914,30 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                     )}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[13.5px] font-black flex items-center gap-1.5"
                   >
                     <span>Abrir en BOE</span>
-                    <i className="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                    <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px]"></i>
                   </a>
                   <button
                     type="button"
                     onClick={() => setPreguntaModalJustificacion(null)}
-                    className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+                    className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer text-[15.5px]"
                   >
                     <i className="fa-solid fa-xmark"></i>
                   </button>
                 </div>
               </div>
 
-              <div className="p-5 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-5 text-[13.5px]">
+              <div className="p-5 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-5 text-[15px]">
                 <div className="lg:col-span-6 space-y-4">
                   <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-2">
-                    <span className="text-xs font-mono font-black text-indigo-600 dark:text-indigo-400 uppercase">
+                    <span className="text-[13.5px] font-mono font-black text-indigo-600 dark:text-indigo-400 uppercase">
                       {preguntaEnModal.esReserva
                         ? `PREGUNTA DE RESERVA R${preguntaEnModal.numeroReserva}`
                         : `PREGUNTA #${preguntaEnModal.numeroEnBloque}`}
                     </span>
-                    <p className="text-base font-black text-slate-900 dark:text-white leading-snug">
+                    <p className="text-[17.5px] font-black text-slate-900 dark:text-white leading-snug">
                       {preguntaEnModal.enunciado}
                     </p>
                   </div>
@@ -2962,7 +2962,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                               {op.texto}
                             </span>
                             <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-mono font-black shrink-0 ${
+                              className={`px-2 py-0.5 rounded text-[11.5px] font-mono font-black shrink-0 ${
                                 op.esCorrecta
                                   ? 'bg-emerald-600 text-white'
                                   : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
@@ -2980,7 +2980,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                 <div className="lg:col-span-6 space-y-4">
                   <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-mono font-black uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                      <span className="text-[13.5px] font-mono font-black uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
                         <i className="fa-solid fa-scale-balanced text-amber-600 dark:text-amber-400"></i>
                         <span>1. ARGUMENTACIÓN LEGAL Y FUNDAMENTACIÓN BOE</span>
                       </span>
@@ -2992,7 +2992,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[11px] font-mono font-bold flex items-center gap-1 transition-colors"
+                        className="px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[12.5px] font-mono font-bold flex items-center gap-1 transition-colors"
                       >
                         <span>
                           {obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo)}
@@ -3000,10 +3000,10 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                             ? ` · ${preguntaEnModal.justificacionLegal.articulo}`
                             : ''}
                         </span>
-                        <i className="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
+                        <i className="fa-solid fa-arrow-up-right-from-square text-[10.5px]"></i>
                       </a>
                     </div>
-                    <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed italic">
+                    <p className="text-[15.5px] text-slate-800 dark:text-slate-200 leading-relaxed italic">
                       {renderizarTextoConEnlacesBOE(
                         preguntaEnModal.justificacionLegal?.fundamento ||
                           opcCorrectaModal?.texto ||
@@ -3041,10 +3041,10 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
 
                   <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 flex-wrap">
                     <div className="space-y-1">
-                      <span className="text-xs font-black text-slate-800 dark:text-slate-200 block">
+                      <span className="text-[13.5px] font-black text-slate-800 dark:text-slate-200 block">
                         Catalogación Normativa / Informática
                       </span>
-                      <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400">
+                      <span className="text-[13.5px] font-mono text-indigo-600 dark:text-indigo-400">
                         {obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo)}
                       </span>
                     </div>
@@ -3052,7 +3052,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                       <button
                         type="button"
                         onClick={() => setPreguntaParaSelectorLeyes(preguntaEnModal)}
-                        className="px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[13.5px] font-bold cursor-pointer"
                       >
                         + Vincular leyes
                       </button>
@@ -3082,7 +3082,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                               origen: 'justificacion',
                             });
                           }}
-                          className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[13.5px] font-black cursor-pointer"
                         >
                           + Guardar en Almacén
                         </button>

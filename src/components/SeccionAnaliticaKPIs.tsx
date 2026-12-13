@@ -837,6 +837,8 @@ export const SeccionAnaliticaKPIs: React.FC<SeccionAnaliticaKPIsProps> = ({
           puntuacion: mediaGeneral,
           puntuacionTest: mediaTest,
           puntuacionSupuesto: mediaSup,
+          totalTests: testsDia.length,
+          totalSupuestos: supuestosDia.length,
           corteAplicable: corteTest,
           pd: mediaGeneral,
           pt: mediaGeneral,
@@ -877,6 +879,8 @@ export const SeccionAnaliticaKPIs: React.FC<SeccionAnaliticaKPIsProps> = ({
         puntuacion: mediaGeneral,
         puntuacionTest: mediaTest,
         puntuacionSupuesto: mediaSup,
+        totalTests: testsMes.length,
+        totalSupuestos: supuestosMes.length,
         corteAplicable: corteTest,
         pd: mediaGeneral,
         pt: mediaGeneral,
@@ -1014,6 +1018,143 @@ export const SeccionAnaliticaKPIs: React.FC<SeccionAnaliticaKPIsProps> = ({
       const data = payload[0].payload;
       const esIndividual = data.examenRef !== undefined;
       const esSupuesto = data.tipo === 'supuesto';
+      const unidad = metricaPuntuacion.toUpperCase();
+
+      // Vista agregada (mensual o por día de semana): mostrar comparativa dual Tests (70 Q) + Supuestos (20 Q)
+      if (!esIndividual) {
+        const tieneTests =
+          data.puntuacionTest !== null && data.puntuacionTest !== undefined;
+        const tieneSupuestos =
+          data.puntuacionSupuesto !== null && data.puntuacionSupuesto !== undefined;
+        const etiquetaCabecera =
+          tieneTests && tieneSupuestos
+            ? 'Test y Supuesto'
+            : tieneSupuestos
+            ? 'Supuesto'
+            : tieneTests
+            ? 'Test'
+            : 'Sin datos';
+
+        const diffTest = tieneTests
+          ? parseFloat((data.puntuacionTest - corteTest).toFixed(2))
+          : 0;
+        const diffSupuesto = tieneSupuestos
+          ? parseFloat((data.puntuacionSupuesto - corteSupuesto).toFixed(2))
+          : 0;
+
+        return (
+          <div className="bg-slate-900 text-white p-3.5 rounded-xl shadow-xl border border-slate-700 text-xs font-mono space-y-2.5 max-w-sm">
+            <div className="font-bold text-slate-200 line-clamp-1 pb-1 border-b border-slate-700 flex items-center justify-between gap-2">
+              <span className="truncate">{data.titulo || data.etiqueta}</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-normal shrink-0">
+                {etiquetaCabecera}
+              </span>
+            </div>
+            {data.fecha && (
+              <div className="text-[10px] text-slate-400">
+                {data.fecha}
+              </div>
+            )}
+
+            {/* Bloque 1: Comparativa Tests Unitarios (70 Q) */}
+            {tieneTests && (
+              <div className="bg-slate-850 p-2.5 rounded-lg border border-indigo-500/30 space-y-1.5">
+                <div className="flex justify-between items-center gap-2">
+                  <span className="text-indigo-200 font-semibold text-[11px]">
+                    {metricaPuntuacion === 'pd'
+                      ? 'PD Estandarizada (70 Q):'
+                      : 'PT Media (Test):'}
+                  </span>
+                  <span className="font-bold text-sm text-emerald-400 shrink-0">
+                    {data.puntuacionTest} {unidad}
+                    <span
+                      className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                        data.puntuacionTest >= corteTest
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                      }`}
+                    >
+                      {data.puntuacionTest >= corteTest ? 'Apto' : 'No apto'}
+                    </span>
+                  </span>
+                </div>
+                <div className="pt-1 border-t border-slate-800 space-y-0.5 text-[10.5px]">
+                  <div className="flex justify-between text-indigo-300">
+                    <span>Corte Test {convocatoriaActiva.anoOEP}:</span>
+                    <span className="font-bold">
+                      {corteTest} {unidad}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-400">
+                    <span>Diferencia con corte:</span>
+                    <span
+                      className={`font-bold ${
+                        diffTest >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {diffTest >= 0 ? `+${diffTest.toFixed(2)}` : diffTest.toFixed(2)} {unidad}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Bloque 2: Comparativa Supuestos Prácticos (20 Q) */}
+            {tieneSupuestos && (
+              <div className="bg-slate-850 p-2.5 rounded-lg border border-amber-500/35 space-y-1.5">
+                <div className="flex justify-between items-center gap-2">
+                  <span className="text-amber-200 font-semibold text-[11px]">
+                    {metricaPuntuacion === 'pd'
+                      ? 'PD Estandarizada (20 Q):'
+                      : 'PT Media (Supuesto):'}
+                  </span>
+                  <span className="font-bold text-sm text-amber-400 shrink-0">
+                    {data.puntuacionSupuesto} {unidad}
+                    <span
+                      className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                        data.puntuacionSupuesto >= corteSupuesto
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                      }`}
+                    >
+                      {data.puntuacionSupuesto >= corteSupuesto ? 'Apto' : 'No apto'}
+                    </span>
+                  </span>
+                </div>
+                <div className="pt-1 border-t border-slate-800 space-y-0.5 text-[10.5px]">
+                  <div className="flex justify-between text-amber-300">
+                    <span>Corte Supuesto {convocatoriaActiva.anoOEP}:</span>
+                    <span className="font-bold">
+                      {corteSupuesto} {unidad}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-400">
+                    <span>Diferencia con corte:</span>
+                    <span
+                      className={`font-bold ${
+                        diffSupuesto >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {diffSupuesto >= 0
+                        ? `+${diffSupuesto.toFixed(2)}`
+                        : diffSupuesto.toFixed(2)}{' '}
+                      {unidad}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!tieneTests && !tieneSupuestos && (
+              <div className="text-[11px] text-slate-400 italic py-1">
+                Sin pruebas registradas en este periodo.
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      // Vista individual de un examen concreto
       const corte = data.corteAplicable || (esSupuesto ? corteSupuesto : corteTest);
       const val = data.puntuacion;
       const baseOficial = data.baseOficial || (esSupuesto ? 20 : 70);
@@ -1042,7 +1183,7 @@ export const SeccionAnaliticaKPIs: React.FC<SeccionAnaliticaKPIsProps> = ({
                   : 'Puntuación (PT):'}
               </span>
               <span className="font-bold text-sm text-emerald-400">
-                {val} {metricaPuntuacion.toUpperCase()}
+                {val} {unidad}
                 <span
                   className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded font-bold ${
                     val >= corte
@@ -1082,14 +1223,14 @@ export const SeccionAnaliticaKPIs: React.FC<SeccionAnaliticaKPIsProps> = ({
 
           {/* Datos de corte oficial */}
           <div className="pt-1.5 border-t border-slate-800 space-y-1 text-[11px]">
-            <div className="flex justify-between text-indigo-300">
+            <div className={`flex justify-between ${esSupuesto ? 'text-amber-300' : 'text-indigo-300'}`}>
               <span>Corte {esSupuesto ? 'Supuesto' : 'Test'} {convocatoriaActiva.anoOEP}:</span>
-              <span className="font-bold">{corte} {metricaPuntuacion.toUpperCase()}</span>
+              <span className="font-bold">{corte} {unidad}</span>
             </div>
             <div className="flex justify-between text-slate-400 text-[10.5px]">
               <span>Diferencia con corte:</span>
               <span className={`font-bold ${val >= corte ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {val >= corte ? `+${(val - corte).toFixed(2)}` : (val - corte).toFixed(2)} {metricaPuntuacion.toUpperCase()}
+                {val >= corte ? `+${(val - corte).toFixed(2)}` : (val - corte).toFixed(2)} {unidad}
               </span>
             </div>
           </div>

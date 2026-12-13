@@ -47,6 +47,7 @@ interface OfficialJsonImporterProps {
   onCambiarAmbitoExamen?: (examenId: string, nuevoAmbito: ConvocatoriaAmbito) => void;
   onCambiarLeyesExamen?: (examenId: string, nuevasLeyes: string[]) => void;
   onRenombrarExamen?: (examenId: string, tituloActual: string) => void;
+  onToggleImportanteExamen?: (examenId: string) => void;
   examenesEliminadosIds?: string[];
   historialPruebas?: ExamenCompleto[];
   onVerHistorialDeTest?: (testBaseId: string) => void;
@@ -149,6 +150,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   onCambiarAmbitoExamen,
   onCambiarLeyesExamen,
   onRenombrarExamen,
+  onToggleImportanteExamen,
   examenesEliminadosIds = [],
   historialPruebas = [],
   onVerHistorialDeTest,
@@ -211,6 +213,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   const [filtroAmbito, setFiltroAmbito] = useState<'todos' | ConvocatoriaAmbito>('todos');
   const [filtroBloqueTematico, setFiltroBloqueTematico] = useState<'todos' | CategoriaTemarioId>('todos');
   const [filtroLeyBanco, setFiltroLeyBanco] = useState<'todas' | string>('todas');
+  const [soloImportantes, setSoloImportantes] = useState(false);
   const [columnaOrden, setColumnaOrden] = useState<'titulo' | 'categoria' | 'ambito' | 'preguntas' | 'fecha'>('titulo');
   const [direccionOrden, setDireccionOrden] = useState<'asc' | 'desc'>('asc');
   const [paginaActual, setPaginaActual] = useState(1);
@@ -492,6 +495,48 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     });
   };
 
+  const editarTextoOpcionEnEditor = (
+    preguntaIdx: number,
+    opcionId: 'A' | 'B' | 'C' | 'D',
+    nuevoTexto: string
+  ) => {
+    setEditorRespuestas((prev) => {
+      if (!prev) return null;
+      const nuevas = prev.preguntasEditadas.map((p, idx) => {
+        if (idx !== preguntaIdx) return p;
+        return {
+          ...p,
+          opciones: p.opciones.map((o) =>
+            o.id === opcionId ? { ...o, texto: nuevoTexto } : o
+          ),
+        };
+      });
+      return {
+        ...prev,
+        preguntasEditadas: nuevas,
+        feedback: null,
+      };
+    });
+  };
+
+  const editarEnunciadoEnEditor = (preguntaIdx: number, nuevoEnunciado: string) => {
+    setEditorRespuestas((prev) => {
+      if (!prev) return null;
+      const nuevas = prev.preguntasEditadas.map((p, idx) => {
+        if (idx !== preguntaIdx) return p;
+        return {
+          ...p,
+          enunciado: nuevoEnunciado,
+        };
+      });
+      return {
+        ...prev,
+        preguntasEditadas: nuevas,
+        feedback: null,
+      };
+    });
+  };
+
   const handleAplicarPlantillaRapidaEnEditor = () => {
     if (!editorRespuestas || !editorRespuestas.plantillaRapida.trim()) return;
     const { preguntasActualizadas, totalAplicadas } = aplicarClavesTextoAPreguntas(
@@ -749,6 +794,11 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     return counts;
   }, [todosLosExamenes]);
 
+  const conteoImportantesBanco = useMemo(
+    () => todosLosExamenes.filter((ex) => Boolean(ex.importante)).length,
+    [todosLosExamenes]
+  );
+
   // Catálogo dinámico de leyes / normas presentes en los exámenes del banco
   const leyesDisponiblesBanco = useMemo(() => {
     const setLeyes = new Set<string>();
@@ -794,6 +844,11 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
       );
     }
 
+    // 5B. Filtro Solo Importantes / Destacados (★)
+    if (soloImportantes) {
+      lista = lista.filter((ex) => Boolean(ex.importante));
+    }
+
     // 6. Ordenación
     lista.sort((a, b) => {
       let valA: any = '';
@@ -829,11 +884,11 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     });
 
     return lista;
-  }, [todosLosExamenes, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, columnaOrden, direccionOrden]);
+  }, [todosLosExamenes, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, columnaOrden, direccionOrden]);
 
   React.useEffect(() => {
     setPaginaActual(1);
-  }, [busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, columnaOrden, direccionOrden]);
+  }, [busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, columnaOrden, direccionOrden]);
 
   const totalPaginas = Math.max(1, Math.ceil(examenesFiltradosYOrdenados.length / REGISTROS_POR_PAGINA));
 
@@ -933,7 +988,8 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     filtroCategoria !== 'todos' ||
     filtroAmbito !== 'todos' ||
     filtroBloqueTematico !== 'todos' ||
-    filtroLeyBanco !== 'todas';
+    filtroLeyBanco !== 'todas' ||
+    soloImportantes;
 
   const resetearFiltros = () => {
     setBusqueda('');
@@ -941,6 +997,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     setFiltroAmbito('todos');
     setFiltroBloqueTematico('todos');
     setFiltroLeyBanco('todas');
+    setSoloImportantes(false);
   };
 
   const cambiarCategoria = (id: string, cat: CategoriaExamen) => {
@@ -1308,6 +1365,30 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                   </button>
                 ))}
               </div>
+
+              {/* Filtro Importantes / Relevantes (Estrella) */}
+              <button
+                type="button"
+                onClick={() => setSoloImportantes((prev) => !prev)}
+                className={`py-1 px-2.5 rounded-xl border text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs ${
+                  soloImportantes
+                    ? 'bg-amber-400 text-slate-950 border-amber-500 ring-2 ring-amber-400/40 font-black'
+                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400 hover:text-amber-700 dark:hover:text-amber-300'
+                }`}
+                title="Filtrar solo exámenes marcados como importantes o relevantes"
+              >
+                <i className={`${soloImportantes ? 'fa-solid' : 'fa-regular'} fa-star text-[11px] ${soloImportantes ? 'text-slate-950' : 'text-amber-500'}`}></i>
+                <span>Importantes</span>
+                <span
+                  className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full ${
+                    soloImportantes
+                      ? 'bg-amber-950/20 text-slate-950'
+                      : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {conteoImportantesBanco}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -1530,6 +1611,25 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                           <td className="py-2 px-3 overflow-hidden">
                             <div className="min-w-0">
                               <div className="flex items-start gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (onToggleImportanteExamen) {
+                                      onToggleImportanteExamen(item.id);
+                                    } else {
+                                      onExamenCargado({ ...item, importante: !item.importante });
+                                    }
+                                  }}
+                                  className={`p-0.5 cursor-pointer shrink-0 mt-0.5 transition-transform hover:scale-110 ${
+                                    item.importante
+                                      ? 'text-amber-500 hover:text-amber-600'
+                                      : 'text-slate-300 dark:text-slate-600 hover:text-amber-400'
+                                  }`}
+                                  title={item.importante ? 'Quitar marca de importante' : 'Marcar test como importante / relevante'}
+                                  aria-label={item.importante ? 'Quitar marca de importante' : 'Marcar como importante'}
+                                >
+                                  <i className={`${item.importante ? 'fa-solid' : 'fa-regular'} fa-star text-xs`}></i>
+                                </button>
                                 <span
                                   className="font-bold text-slate-900 dark:text-white leading-snug whitespace-normal break-words text-xs block"
                                   title={item.titulo}
@@ -1869,9 +1969,30 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                     </div>
 
                     <div className="flex items-start justify-between gap-1.5">
-                      <h4 className="text-xs font-black text-slate-900 dark:text-white leading-snug whitespace-normal break-words group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                        {ex.titulo}
-                      </h4>
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onToggleImportanteExamen) {
+                              onToggleImportanteExamen(ex.id);
+                            } else {
+                              onExamenCargado({ ...ex, importante: !ex.importante });
+                            }
+                          }}
+                          className={`p-0.5 cursor-pointer shrink-0 mt-0.5 transition-transform hover:scale-110 ${
+                            ex.importante
+                              ? 'text-amber-500 hover:text-amber-600'
+                              : 'text-slate-300 dark:text-slate-600 hover:text-amber-400'
+                          }`}
+                          title={ex.importante ? 'Quitar marca de importante' : 'Marcar test como importante / relevante'}
+                          aria-label={ex.importante ? 'Quitar marca de importante' : 'Marcar como importante'}
+                        >
+                          <i className={`${ex.importante ? 'fa-solid' : 'fa-regular'} fa-star text-xs`}></i>
+                        </button>
+                        <h4 className="text-xs font-black text-slate-900 dark:text-white leading-snug whitespace-normal break-words group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                          {ex.titulo}
+                        </h4>
+                      </div>
                       <button
                         type="button"
                         onClick={() => abrirRenombrar(ex)}
@@ -2633,23 +2754,35 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pl-4">
                               {p.opciones.map((o) => (
-                                <button
+                                <div
                                   key={o.id}
-                                  type="button"
-                                  onClick={() => cambiarOpcionCorrectaEnImportacion(pIdx, o.id)}
-                                  className={`py-1.5 px-2.5 rounded-lg text-[11px] flex items-start gap-1.5 text-left transition-all cursor-pointer border ${
+                                  className={`py-1.5 px-2.5 rounded-lg text-[11px] flex items-start gap-1.5 text-left transition-all border ${
                                     o.esCorrecta && !p.esAnulada
                                       ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-400 dark:border-emerald-700 font-bold shadow-2xs'
                                       : 'bg-slate-50/60 dark:bg-slate-800/40 text-slate-600 dark:text-slate-400 border-slate-200/70 dark:border-slate-700/70 hover:border-emerald-300'
                                   }`}
-                                  title={`Clic para establecer la opción ${o.id}) como respuesta correcta`}
                                 >
-                                  <span className="font-mono font-bold shrink-0">{o.id})</span>
-                                  <span className="flex-1">{o.texto}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => cambiarOpcionCorrectaEnImportacion(pIdx, o.id)}
+                                    className="font-mono font-bold shrink-0 mt-0.5 hover:text-emerald-600 dark:hover:text-emerald-300 cursor-pointer"
+                                    title={`Clic para establecer la opción ${o.id}) como respuesta correcta`}
+                                  >
+                                    {o.id})
+                                  </button>
+                                  <input
+                                    type="text"
+                                    value={o.texto}
+                                    onChange={(e) =>
+                                      editarTextoOpcionEnImportacion(pIdx, o.id, e.target.value)
+                                    }
+                                    aria-label={`Texto de la opción ${o.id}`}
+                                    className="flex-1 min-w-0 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-indigo-500 focus:bg-white/80 dark:focus:bg-slate-900/80 rounded-xs px-1 py-0.5 text-[11px] focus:outline-none text-current"
+                                  />
                                   {o.esCorrecta && !p.esAnulada && (
-                                    <i className="fa-solid fa-circle-check text-emerald-500 text-[11px] ml-auto shrink-0 mt-0.5"></i>
+                                    <i className="fa-solid fa-circle-check text-emerald-500 text-[11px] shrink-0 mt-1"></i>
                                   )}
-                                </button>
+                                </div>
                               ))}
                             </div>
                           </div>
@@ -2748,13 +2881,23 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
               ).resultado
             : null;
 
-        const totalModificadas = editorRespuestas.preguntasEditadas.filter((p, idx) => {
+        const esPreguntaModificadaEnEditor = (p: PreguntaExamen, idx: number): boolean => {
           const orig = editorRespuestas.examenOriginal.preguntas[idx];
           if (!orig) return false;
           const corrOrig = orig.opciones.find((o) => o.esCorrecta)?.id;
           const corrNueva = p.opciones.find((o) => o.esCorrecta)?.id;
-          return corrOrig !== corrNueva || Boolean(orig.esAnulada) !== Boolean(p.esAnulada);
-        }).length;
+          const cambioClaveOAnulada = corrOrig !== corrNueva || Boolean(orig.esAnulada) !== Boolean(p.esAnulada);
+          const cambioEnunciado = p.enunciado !== orig.enunciado;
+          const cambioTextoOpcion = p.opciones.some((o) => {
+            const origOp = orig.opciones.find((oo) => oo.id === o.id);
+            return origOp ? origOp.texto !== o.texto : true;
+          });
+          return cambioClaveOAnulada || cambioEnunciado || cambioTextoOpcion;
+        };
+
+        const totalModificadas = editorRespuestas.preguntasEditadas.filter((p, idx) =>
+          esPreguntaModificadaEnEditor(p, idx)
+        ).length;
 
         const preguntasConIndice = editorRespuestas.preguntasEditadas.map((p, idx) => ({ p, idx }));
         const preguntasFiltradasEditor = preguntasConIndice.filter(({ p, idx }) => {
@@ -2775,11 +2918,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
           }
 
           if (editorRespuestas.filtro === 'modificadas') {
-            const orig = editorRespuestas.examenOriginal.preguntas[idx];
-            if (!orig) return false;
-            const corrOrig = orig.opciones.find((o) => o.esCorrecta)?.id;
-            const corrNueva = p.opciones.find((o) => o.esCorrecta)?.id;
-            return corrOrig !== corrNueva || Boolean(orig.esAnulada) !== Boolean(p.esAnulada);
+            return esPreguntaModificadaEnEditor(p, idx);
           }
 
           if (editorRespuestas.filtro === 'reservas_anuladas') {
@@ -2816,7 +2955,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                       {editorRespuestas.examenOriginal.titulo}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Selecciona qué opción (<strong>A, B, C o D</strong>) es la correcta en cada pregunta para corregir errores de importación. Si el test ya fue realizado, <strong>se actualizarán automáticamente tus aciertos/fallos y la nota en el Historial</strong>.
+                      Selecciona qué opción (<strong>A, B, C o D</strong>) es la correcta o <strong>edita directamente el texto de cada respuesta y del enunciado</strong>. Si el test ya fue realizado, <strong>se actualizarán automáticamente tus aciertos/fallos y la nota en el Historial</strong>.
                     </p>
                   </div>
                 </div>
@@ -3015,9 +3154,19 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                     const letraCorrectaActual = p.opciones.find((o) => o.esCorrecta)?.id || 'A';
                     const orig = editorRespuestas.examenOriginal.preguntas[idx];
                     const letraCorrectaOrig = orig?.opciones.find((o) => o.esCorrecta)?.id || 'A';
-                    const fueModificada =
+                    const claveModificada =
                       letraCorrectaActual !== letraCorrectaOrig ||
                       Boolean(p.esAnulada) !== Boolean(orig?.esAnulada);
+                    const textoModificado =
+                      Boolean(orig && p.enunciado !== orig.enunciado) ||
+                      Boolean(
+                        orig &&
+                          p.opciones.some((o) => {
+                            const origOp = orig.opciones.find((oo) => oo.id === o.id);
+                            return origOp ? origOp.texto !== o.texto : true;
+                          })
+                      );
+                    const fueModificada = claveModificada || textoModificado;
                     const respUsuario = respuestasUsuarioNorm ? respuestasUsuarioNorm[idx] : undefined;
                     const esAciertoConClaveActual =
                       Boolean(respUsuario) && !p.esAnulada && respUsuario === letraCorrectaActual;
@@ -3047,10 +3196,16 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                               Correcta: {p.esAnulada ? 'ANULADA' : letraCorrectaActual}
                             </span>
 
-                            {fueModificada && (
+                            {claveModificada && (
                               <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/80 px-2 py-0.5 rounded">
                                 Antes: {orig?.esAnulada ? 'ANULADA' : letraCorrectaOrig} → Ahora:{' '}
                                 {p.esAnulada ? 'ANULADA' : letraCorrectaActual}
+                              </span>
+                            )}
+                            {textoModificado && (
+                              <span className="text-[10px] font-mono font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-950/80 px-2 py-0.5 rounded flex items-center gap-1">
+                                <i className="fa-solid fa-pen text-[8px]"></i>
+                                Texto editado
                               </span>
                             )}
 
@@ -3123,20 +3278,27 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                           </div>
                         </div>
 
-                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-relaxed">
-                          {p.enunciado}
-                        </p>
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                            <i className="fa-solid fa-pen text-[8.5px] text-indigo-400"></i>
+                            <span>Enunciado (editable)</span>
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={p.enunciado}
+                            onChange={(e) => editarEnunciadoEnEditor(idx, e.target.value)}
+                            className="w-full text-xs font-bold text-slate-800 dark:text-slate-100 leading-relaxed bg-slate-50/70 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 resize-y"
+                          />
+                        </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {p.opciones.map((o) => {
                             const esCorrecta = o.esCorrecta && !p.esAnulada;
                             const fueMarcadaPorUsuario = respUsuario === o.id;
                             return (
-                              <button
+                              <div
                                 key={o.id}
-                                type="button"
-                                onClick={() => cambiarOpcionCorrectaEnEditor(idx, o.id)}
-                                className={`p-2.5 rounded-xl text-xs flex items-start gap-2 text-left transition-all cursor-pointer border ${
+                                className={`p-2 rounded-xl text-xs flex items-start gap-2 text-left transition-all border ${
                                   esCorrecta
                                     ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 border-emerald-500 dark:border-emerald-600 font-bold ring-1 ring-emerald-500/20'
                                     : fueMarcadaPorUsuario
@@ -3144,27 +3306,42 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                                     : 'bg-slate-50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
                                 }`}
                               >
-                                <span
-                                  className={`h-5 w-5 rounded-md font-mono text-[11px] font-black flex items-center justify-center shrink-0 ${
+                                <button
+                                  type="button"
+                                  onClick={() => cambiarOpcionCorrectaEnEditor(idx, o.id)}
+                                  className={`h-6 w-6 rounded-md font-mono text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5 cursor-pointer transition-transform hover:scale-105 ${
                                     esCorrecta
-                                      ? 'bg-emerald-600 text-white'
-                                      : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                                      ? 'bg-emerald-600 text-white shadow-2xs'
+                                      : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-emerald-500 hover:text-white'
                                   }`}
+                                  title={`Establecer la opción ${o.id}) como correcta`}
                                 >
                                   {o.id}
-                                </span>
-                                <span className="flex-1 leading-snug">{o.texto}</span>
-                                <div className="flex items-center gap-1 shrink-0">
+                                </button>
+                                <textarea
+                                  rows={2}
+                                  value={o.texto}
+                                  onChange={(e) =>
+                                    editarTextoOpcionEnEditor(idx, o.id, e.target.value)
+                                  }
+                                  aria-label={`Texto de la opción ${o.id}`}
+                                  placeholder={`Escribe el texto de la opción ${o.id})...`}
+                                  className="flex-1 min-w-0 leading-snug bg-white/75 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/80 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 rounded-lg px-2 py-1 text-xs text-slate-800 dark:text-slate-100 font-medium focus:outline-none resize-y"
+                                />
+                                <div className="flex flex-col items-end gap-1 shrink-0 pt-0.5">
+                                  {esCorrecta && (
+                                    <i
+                                      className="fa-solid fa-circle-check text-emerald-600 dark:text-emerald-400 text-sm"
+                                      title="Respuesta correcta actual"
+                                    ></i>
+                                  )}
                                   {fueMarcadaPorUsuario && (
                                     <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold">
                                       Tu resp.
                                     </span>
                                   )}
-                                  {esCorrecta && (
-                                    <i className="fa-solid fa-circle-check text-emerald-600 dark:text-emerald-400 text-sm"></i>
-                                  )}
                                 </div>
-                              </button>
+                              </div>
                             );
                           })}
                         </div>

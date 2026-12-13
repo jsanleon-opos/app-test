@@ -43,6 +43,16 @@ interface GestorCopiasSeguridadModalProps {
     modoAplicado: 'fusionar' | 'reemplazar',
     nombreArchivo: string
   ) => void;
+  onIniciarExportacionConProgreso?: (params: {
+    modalidad: ModalidadExportacionCopia;
+    formato: FormatoExportacionCopia;
+    idsExamenesSeleccionados: string[];
+    etiquetaBloqueOSeleccion: string;
+  }) => void;
+  onIniciarImportacionConProgreso?: (
+    file: File,
+    modo: 'fusionar' | 'reemplazar'
+  ) => void;
   onNotificar: (texto: string, tipo: 'exito' | 'error' | 'info') => void;
 }
 
@@ -58,6 +68,8 @@ export const GestorCopiasSeguridadModal: React.FC<GestorCopiasSeguridadModalProp
   examenesEliminadosIds,
   totalPreguntasFalladas,
   onCopiaRestaurada,
+  onIniciarExportacionConProgreso,
+  onIniciarImportacionConProgreso,
   onNotificar,
 }) => {
   const [modalidadActiva, setModalidadActiva] = useState<ModalidadExportacionCopia>('completa');
@@ -183,6 +195,33 @@ export const GestorCopiasSeguridadModal: React.FC<GestorCopiasSeguridadModalProp
   ) => {
     setErrorImportacion(null);
     setUltimoResumenExportado(null);
+
+    if (modalidad === 'seleccion_examenes' && idsSeleccionados.size === 0) {
+      const msg = 'Selecciona al menos un bloque o examen para exportar una copia parcial.';
+      setErrorImportacion(msg);
+      onNotificar(msg, 'error');
+      return;
+    }
+
+    const etiquetaBloque =
+      filtroBloqueSeleccion !== 'todos'
+        ? filtroBloqueSeleccion
+        : filtroCategoriaSeleccion !== 'todos'
+        ? filtroCategoriaSeleccion
+        : `${idsSeleccionados.size}_examenes`;
+
+    // Cerrar la ventana principal de copias y abrir la ventana compacta con barra de estado 0% -> 100%
+    if (onIniciarExportacionConProgreso) {
+      onClose();
+      onIniciarExportacionConProgreso({
+        modalidad,
+        formato,
+        idsExamenesSeleccionados: Array.from(idsSeleccionados),
+        etiquetaBloqueOSeleccion: etiquetaBloque,
+      });
+      return;
+    }
+
     const etiquetaProceso =
       formato === 'json_gz'
         ? 'Validando IndexedDB y comprimiendo copia GZIP...'
@@ -190,13 +229,6 @@ export const GestorCopiasSeguridadModal: React.FC<GestorCopiasSeguridadModalProp
     setProcesandoAccion(etiquetaProceso);
 
     try {
-      const etiquetaBloque =
-        filtroBloqueSeleccion !== 'todos'
-          ? filtroBloqueSeleccion
-          : filtroCategoriaSeleccion !== 'todos'
-          ? filtroCategoriaSeleccion
-          : `${idsSeleccionados.size}_examenes`;
-
       const resultado = await exportarCopiaSeguridadAvanzada({
         modalidad,
         formato,
@@ -253,6 +285,13 @@ export const GestorCopiasSeguridadModal: React.FC<GestorCopiasSeguridadModalProp
         'Formato no admitido: selecciona un archivo de copia de seguridad .json o comprimido .json.gz.';
       setErrorImportacion(msg);
       onNotificar(msg, 'error');
+      return;
+    }
+
+    // Cerrar la ventana principal de copias y abrir la ventana compacta con barra de estado 0% -> 100%
+    if (onIniciarImportacionConProgreso) {
+      onClose();
+      onIniciarImportacionConProgreso(file, modoImportacion);
       return;
     }
 

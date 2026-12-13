@@ -20,6 +20,10 @@ import { ExportarExamenPdfModal } from './components/ExportarExamenPdfModal';
 import { ExportarJsonDialogModal } from './components/ExportarJsonDialogModal';
 import { GestorCopiasSeguridadModal } from './components/GestorCopiasSeguridadModal';
 import {
+  ProgresoCopiaSeguridadModal,
+  EstadoProgresoCopiaSeguridad,
+} from './components/ProgresoCopiaSeguridadModal';
+import {
   CATEGORIAS_TEMARIO_PROGRESO,
   CategoriaTemarioId,
   clasificarExamenEnCategoriasTemario,
@@ -36,6 +40,10 @@ import {
 } from './utils/tematicaClassifier';
 import {
   exportarExamenAJSON,
+  exportarCopiaSeguridadAvanzada,
+  restaurarCopiaSeguridadCompletaAsync,
+  ModalidadExportacionCopia,
+  FormatoExportacionCopia,
   parsearTextoOArchivoJSON,
   restaurarCopiaSeguridadCompleta,
   ResultadoRestauracionCopia,
@@ -63,7 +71,10 @@ import {
   suscribirEstadoBaseDatosIDB,
   EstadoBaseDatosIDB,
 } from './utils/idbPersistentStore';
-import { leerArchivoTextoOGzip } from './utils/backupCompression';
+import {
+  formatearTamanoBytes,
+  leerArchivoTextoOGzip,
+} from './utils/backupCompression';
 import { EXAMENES_PRECARGADOS_OFICIALES } from './constants/boeData';
 
 export default function App() {
@@ -141,6 +152,8 @@ export default function App() {
   const [examenSeleccionadoParaTest, setExamenSeleccionadoParaTest] = useState<ExamenCompleto | null>(null);
   const [examenAEliminar, setExamenAEliminar] = useState<{ id: string; titulo: string; tipo: 'banco' | 'historial' } | null>(null);
   const [mostrarModalBackup, setMostrarModalBackup] = useState<boolean>(false);
+  const [progresoCopiaSeguridad, setProgresoCopiaSeguridad] =
+    useState<EstadoProgresoCopiaSeguridad | null>(null);
   const [mostrarModalVersion, setMostrarModalVersion] = useState<boolean>(false);
   const [examenEditandoLeyesHistorial, setExamenEditandoLeyesHistorial] = useState<ExamenCompleto | null>(null);
   const [examenParaExportarPDF, setExamenParaExportarPDF] = useState<ExamenCompleto | null>(null);
@@ -162,6 +175,7 @@ export default function App() {
   const [filtroFechaTipo, setFiltroFechaTipo] = useState<'todos' | 'hoy' | 'semana' | 'mes' | 'rango'>('todos');
   const [filtroFechaDesde, setFiltroFechaDesde] = useState<string>('');
   const [filtroFechaHasta, setFiltroFechaHasta] = useState<string>('');
+  const [soloImportantesHistorial, setSoloImportantesHistorial] = useState<boolean>(false);
   const [columnaOrden, setColumnaOrden] = useState<'titulo' | 'categoria' | 'ambito' | 'fecha' | 'preguntas' | 'pd' | 'pt' | 'calificacion'>('fecha');
   const [direccionOrden, setDireccionOrden] = useState<'asc' | 'desc'>('desc');
   const [paginaActualHistorial, setPaginaActualHistorial] = useState<number>(1);
@@ -623,6 +637,218 @@ export default function App() {
     setMostrarModalBackup(false);
   };
 
+  const handleIniciarExportacionConProgreso = async (params: {
+    modalidad: ModalidadExportacionCopia;
+    formato: FormatoExportacionCopia;
+    idsExamenesSeleccionados: string[];
+    etiquetaBloqueOSeleccion: string;
+  }) => {
+    setMostrarModalBackup(false);
+
+    const etiquetaModalidad =
+      params.modalidad === 'solo_progreso'
+        ? 'Solo Progreso e Historial'
+        : params.modalidad === 'seleccion_examenes'
+        ? 'Selección Parcial de Exámenes'
+        : 'Copia de Seguridad Completa';
+
+    const etiquetaFormato =
+      params.formato === 'json_gz' ? 'GZIP (.json.gz)' : 'JSON estándar (.json)';
+
+    setProgresoCopiaSeguridad({
+      abierto: true,
+      operacion: 'exportar',
+      titulo: 'Exportando Copia de Seguridad',
+      subtitulo: `${etiquetaModalidad} · ${etiquetaFormato}`,
+      porcentaje: 4,
+      etapa: 'Iniciando proceso de exportación...',
+      estado: 'en_curso',
+    });
+
+    try {
+      const resultado = await exportarCopiaSeguridadAvanzada({
+        modalidad: params.modalidad,
+        formato: params.formato,
+        bancoExamenes,
+        historialPruebas,
+        almacenDudas,
+        bibliotecaDocumentos,
+        subtemasBiblioteca,
+        examenesEliminadosIds,
+        idsExamenesSeleccionados: params.idsExamenesSeleccionados,
+        etiquetaBloqueOSeleccion: params.etiquetaBloqueOSeleccion,
+        onProgreso: (porcentaje, etapa) => {
+          setProgresoCopiaSeguridad((prev) =>
+            prev ? { ...prev, porcentaje, etapa } : prev
+          );
+        },
+      });
+
+      if (resultado.ok && resultado.resumen) {
+        const r = resultado.resumen;
+        const tamanoFinal = formatearTamanoBytes(r.tamanoBytes);
+        const infoAhorro =
+          r.formato === 'json_gz' && r.porcentajeReduccion > 0
+            ? ` (ahorro GZIP del ${r.porcentajeReduccion}% desde ${formatearTamanoBytes(r.tamanoSinComprimirBytes)})`
+            : '';
+
+        const textoResumen =
+          r.modalidad === 'solo_progreso'
+            ? `Copia de Solo Progreso exportada y verificada (${tamanoFinal}${infoAhorro}): ${r.totalHistorialPruebas} intentos, ${r.totalDudasAlmacen} dudas y ${r.totalDocumentosBiblioteca} enlaces.`
+            : r.modalidad === 'seleccion_examenes'
+            ? `Copia parcial exportada y verificada (${tamanoFinal}${infoAhorro}): ${r.totalBancoExamenes} exámenes seleccionados y ${r.totalPreguntasBanco.toLocaleString('es-ES')} preguntas.`
+            : `Copia Completa exportada al 100% y cotejada con IndexedDB (${tamanoFinal}${infoAhorro}): ${r.totalBancoExamenes} exámenes · ${r.totalPreguntasBanco.toLocaleString('es-ES')} preguntas · ${r.totalHistorialPruebas} intentos · ${r.totalDudasAlmacen} dudas.`;
+
+        setProgresoCopiaSeguridad({
+          abierto: true,
+          operacion: 'exportar',
+          titulo: 'Copia de Seguridad Completada',
+          subtitulo: `${etiquetaModalidad} · ${etiquetaFormato}`,
+          porcentaje: 100,
+          etapa: '¡Copia generada, verificada y guardada al 100%!',
+          estado: 'completado',
+          detalleResumen: textoResumen,
+          metricas: [
+            { label: 'Exámenes', valor: r.totalBancoExamenes.toLocaleString('es-ES') },
+            { label: 'Preguntas', valor: r.totalPreguntasBanco.toLocaleString('es-ES') },
+            { label: 'Historial', valor: `${r.totalHistorialPruebas} intentos` },
+            { label: 'Tamaño final', valor: tamanoFinal },
+          ],
+        });
+
+        mostrarToast(textoResumen, 'exito');
+      } else {
+        setProgresoCopiaSeguridad((prev) =>
+          prev
+            ? {
+                ...prev,
+                estado: 'cancelado',
+                titulo: 'Exportación Cancelada',
+                etapa: 'Guardado cancelado por el usuario.',
+              }
+            : null
+        );
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Error al generar la exportación.';
+      setProgresoCopiaSeguridad((prev) =>
+        prev
+          ? {
+              ...prev,
+              estado: 'error',
+              titulo: 'Error en la Copia de Seguridad',
+              etapa: 'No se pudo completar la exportación.',
+              mensajeError: msg,
+            }
+          : null
+      );
+      mostrarToast(msg, 'error');
+    }
+  };
+
+  const handleIniciarImportacionConProgreso = async (
+    file: File,
+    modo: 'fusionar' | 'reemplazar'
+  ) => {
+    setMostrarModalBackup(false);
+    const lower = file.name.toLowerCase();
+    const esGzip = lower.endsWith('.gz');
+    const etiquetaModo = modo === 'fusionar' ? 'Fusión Inteligente' : 'Restauración Total';
+
+    setProgresoCopiaSeguridad({
+      abierto: true,
+      operacion: 'importar',
+      titulo: 'Importando Copia de Seguridad',
+      subtitulo: `${file.name} (${formatearTamanoBytes(file.size)}) · ${etiquetaModo}`,
+      porcentaje: 8,
+      etapa: esGzip
+        ? 'Leyendo y descomprimiendo archivo GZIP...'
+        : 'Leyendo archivo de copia de seguridad...',
+      estado: 'en_curso',
+    });
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const textoDescomprimido = await leerArchivoTextoOGzip(file);
+
+      setProgresoCopiaSeguridad((prev) =>
+        prev
+          ? {
+              ...prev,
+              porcentaje: 30,
+              etapa: 'Archivo leído correctamente. Analizando contenido...',
+            }
+          : prev
+      );
+      await new Promise((resolve) => setTimeout(resolve, 45));
+
+      const resultadoRestauracion = await restaurarCopiaSeguridadCompletaAsync(
+        textoDescomprimido,
+        {
+          modo,
+          onProgreso: (porcentaje, etapa) => {
+            setProgresoCopiaSeguridad((prev) =>
+              prev ? { ...prev, porcentaje, etapa } : prev
+            );
+          },
+        }
+      );
+
+      aplicarResultadoRestauracion(resultadoRestauracion, modo, file.name);
+
+      const etiquetaVerbo = modo === 'fusionar' ? 'fusionada' : 'restaurada';
+      const resumenFinal = `Copia ${etiquetaVerbo} y guardada en IndexedDB: ${resultadoRestauracion.bancoExamenes.length.toLocaleString('es-ES')} exámenes (${resultadoRestauracion.preguntasBancoTotales.toLocaleString('es-ES')} preg.), ${resultadoRestauracion.historialPruebas.length} intentos, ${resultadoRestauracion.almacenDudas?.length || 0} dudas y ${resultadoRestauracion.bibliotecaDocumentos?.length || 0} enlaces.`;
+
+      setProgresoCopiaSeguridad({
+        abierto: true,
+        operacion: 'importar',
+        titulo: 'Importación Completada',
+        subtitulo: `${file.name} · ${etiquetaModo}`,
+        porcentaje: 100,
+        etapa: '¡Copia de seguridad importada y sincronizada al 100%!',
+        estado: 'completado',
+        detalleResumen: resumenFinal,
+        metricas: [
+          {
+            label: 'Exámenes',
+            valor: resultadoRestauracion.bancoExamenes.length.toLocaleString('es-ES'),
+          },
+          {
+            label: 'Preguntas',
+            valor: resultadoRestauracion.preguntasBancoTotales.toLocaleString('es-ES'),
+          },
+          {
+            label: 'Historial',
+            valor: `${resultadoRestauracion.historialPruebas.length} intentos`,
+          },
+          {
+            label: 'Dudas y enlaces',
+            valor: `${resultadoRestauracion.almacenDudas?.length || 0} · ${resultadoRestauracion.bibliotecaDocumentos?.length || 0}`,
+          },
+        ],
+      });
+    } catch (err: any) {
+      const mensajeClaro =
+        err?.message && String(err.message).includes('Archivo corrupto o incompleto')
+          ? String(err.message)
+          : `Archivo corrupto o incompleto: ${err?.message || 'no se pudo validar la estructura del archivo. Tus datos actuales permanecen intactos.'}`;
+
+      setProgresoCopiaSeguridad((prev) =>
+        prev
+          ? {
+              ...prev,
+              estado: 'error',
+              titulo: 'Error al Importar Copia',
+              etapa: 'La importación se ha detenido por seguridad.',
+              mensajeError: mensajeClaro,
+            }
+          : null
+      );
+      mostrarToast(mensajeClaro, 'error');
+    }
+  };
+
   const aplicarTextoCopiaSeguridad = (
     textoRaw: string,
     modo: 'fusionar' | 'reemplazar' = 'fusionar'
@@ -1067,11 +1293,16 @@ export default function App() {
         const letraCorrectaCorregida = corregida.opciones.find((o) => o.esCorrecta)?.id;
         return {
           ...p,
+          enunciado: corregida.enunciado || p.enunciado,
           esAnulada: Boolean(corregida.esAnulada),
-          opciones: p.opciones.map((op) => ({
-            ...op,
-            esCorrecta: !corregida.esAnulada && op.id === letraCorrectaCorregida,
-          })),
+          opciones: p.opciones.map((op) => {
+            const opCorregida = corregida.opciones.find((o) => o.id === op.id);
+            return {
+              ...op,
+              texto: opCorregida ? opCorregida.texto : op.texto,
+              esCorrecta: !corregida.esAnulada && op.id === letraCorrectaCorregida,
+            };
+          }),
         };
       });
     };
@@ -1177,19 +1408,32 @@ export default function App() {
         const nuevaLetraCorrecta = corregida.esAnulada
           ? undefined
           : corregida.opciones.find((o) => o.esCorrecta)?.id;
-        if (item.respuestaCorrecta !== nuevaLetraCorrecta) {
+        const cambioTextoOpcion = Boolean(
+          item.opciones &&
+            item.opciones.some((op) => {
+              const opC = corregida.opciones.find((o) => o.id === op.id);
+              return opC && opC.texto !== op.texto;
+            })
+        );
+        const cambioEnunciado = Boolean(corregida.enunciado && corregida.enunciado !== item.enunciado);
+        if (item.respuestaCorrecta !== nuevaLetraCorrecta || cambioTextoOpcion || cambioEnunciado) {
           huboCambio = true;
           const respMarcada = item.respuestaUsuario;
           const nuevoEsFallada = respMarcada && nuevaLetraCorrecta ? respMarcada !== nuevaLetraCorrecta : item.esFallada;
           return {
             ...item,
+            enunciado: corregida.enunciado || item.enunciado,
             respuestaCorrecta: nuevaLetraCorrecta,
             esFallada: nuevoEsFallada,
             opciones: item.opciones
-              ? item.opciones.map((op) => ({
-                  ...op,
-                  esCorrecta: !corregida.esAnulada && op.id === nuevaLetraCorrecta,
-                }))
+              ? item.opciones.map((op) => {
+                  const opC = corregida.opciones.find((o) => o.id === op.id);
+                  return {
+                    ...op,
+                    texto: opC ? opC.texto : op.texto,
+                    esCorrecta: !corregida.esAnulada && op.id === nuevaLetraCorrecta,
+                  };
+                })
               : item.opciones,
             fechaActualizacion: new Date().toISOString(),
           };
@@ -1211,8 +1455,39 @@ export default function App() {
         'exito'
       );
     } else {
-      mostrarToast(`Plantilla de respuestas actualizada en el Banco de Exámenes`, 'exito');
+      mostrarToast(`Plantilla y respuestas actualizadas en el Banco de Exámenes`, 'exito');
     }
+  };
+
+  // Alternar marca de test importante / relevante (estrella ★) sincronizado entre Banco e Historial
+  const handleToggleImportanteExamen = (examenId: string) => {
+    const objetivoEnBanco = bancoExamenes.find((ex) => ex.id === examenId);
+    const objetivoEnHistorial = historialPruebas.find((ex) => ex.id === examenId || ex.testBaseId === examenId);
+    const idBase = objetivoEnBanco?.id || objetivoEnHistorial?.testBaseId || examenId;
+    const estadoActual = Boolean(objetivoEnBanco?.importante ?? objetivoEnHistorial?.importante);
+    const nuevoEstado = !estadoActual;
+
+    const nuevoBanco = bancoExamenes.map((ex) =>
+      ex.id === examenId || ex.id === idBase ? { ...ex, importante: nuevoEstado } : ex
+    );
+    setBancoExamenes(nuevoBanco);
+    guardarEnLocalStorageSeguro('c1_banco_examenes', nuevoBanco);
+
+    const nuevoHistorial = historialPruebas.map((ex) =>
+      ex.id === examenId || ex.testBaseId === examenId || ex.id === idBase || ex.testBaseId === idBase
+        ? { ...ex, importante: nuevoEstado }
+        : ex
+    );
+    setHistorialPruebas(nuevoHistorial);
+    guardarEnLocalStorageSeguro('c1_historial_pruebas', nuevoHistorial);
+
+    const tituloObj = objetivoEnBanco?.titulo || objetivoEnHistorial?.titulo || 'Test';
+    mostrarToast(
+      nuevoEstado
+        ? `★ "${tituloObj}" marcado como importante`
+        : `"${tituloObj}" quitado de importantes`,
+      'info'
+    );
   };
 
   const toggleOrdenColumna = (col: typeof columnaOrden) => {
@@ -1250,6 +1525,11 @@ export default function App() {
     return Array.from(s).sort((a, b) => a.localeCompare(b));
   }, [historialPruebas]);
 
+  const conteoImportantesHistorial = useMemo(
+    () => historialPruebas.filter((ex) => Boolean(ex.importante)).length,
+    [historialPruebas]
+  );
+
   const filtrosActivos =
     busquedaHistorial.trim() !== '' ||
     filtroCategoria !== 'todos' ||
@@ -1259,7 +1539,8 @@ export default function App() {
     filtroLeyHistorial !== 'todas' ||
     filtroFechaTipo !== 'todos' ||
     filtroFechaDesde !== '' ||
-    filtroFechaHasta !== '';
+    filtroFechaHasta !== '' ||
+    soloImportantesHistorial;
 
   const resetearFiltros = () => {
     setBusquedaHistorial('');
@@ -1271,6 +1552,7 @@ export default function App() {
     setFiltroFechaTipo('todos');
     setFiltroFechaDesde('');
     setFiltroFechaHasta('');
+    setSoloImportantesHistorial(false);
   };
 
   const examenesFiltradosYOrdenados = useMemo(() => {
@@ -1316,6 +1598,11 @@ export default function App() {
       lista = lista.filter((ex) =>
         obtenerLeyesNormalizadasDeExamen(ex).includes(filtroLeyHistorial)
       );
+    }
+
+    // 4D. Filtro Solo Importantes / Destacados (★)
+    if (soloImportantesHistorial) {
+      lista = lista.filter((ex) => Boolean(ex.importante));
     }
 
     // 5. Filtro por Fecha o Rango de Fechas
@@ -1435,6 +1722,7 @@ export default function App() {
     filtroFechaTipo,
     filtroFechaDesde,
     filtroFechaHasta,
+    soloImportantesHistorial,
     columnaOrden,
     direccionOrden,
   ]);
@@ -1451,6 +1739,7 @@ export default function App() {
     filtroFechaTipo,
     filtroFechaDesde,
     filtroFechaHasta,
+    soloImportantesHistorial,
     columnaOrden,
     direccionOrden,
   ]);
@@ -1981,6 +2270,7 @@ export default function App() {
             onCambiarAmbitoExamen={handleCambiarAmbitoExamen}
             onCambiarLeyesExamen={handleCambiarLeyesExamen}
             onRenombrarExamen={(id, tit) => solicitarRenombrarExamen(id, tit)}
+            onToggleImportanteExamen={handleToggleImportanteExamen}
             onGuardarRespuestasCorregidas={handleGuardarRespuestasCorregidas}
             onExportarExamenPDF={handleExportarExamenAPDF}
             onRestaurarCopiaSeguridad={(rawTexto) => aplicarTextoCopiaSeguridad(rawTexto, 'fusionar')}
@@ -2235,6 +2525,30 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+
+                      {/* Filtro Importantes / Relevantes (Estrella) */}
+                      <button
+                        type="button"
+                        onClick={() => setSoloImportantesHistorial((prev) => !prev)}
+                        className={`py-1 px-2.5 rounded-xl border text-[11px] font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs ${
+                          soloImportantesHistorial
+                            ? 'bg-amber-400 text-slate-950 border-amber-500 ring-2 ring-amber-400/40 font-black'
+                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400 hover:text-amber-700 dark:hover:text-amber-300'
+                        }`}
+                        title="Filtrar solo pruebas marcadas como importantes o relevantes"
+                      >
+                        <i className={`${soloImportantesHistorial ? 'fa-solid' : 'fa-regular'} fa-star text-[11px] ${soloImportantesHistorial ? 'text-slate-950' : 'text-amber-500'}`}></i>
+                        <span>Importantes</span>
+                        <span
+                          className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full ${
+                            soloImportantesHistorial
+                              ? 'bg-amber-950/20 text-slate-950'
+                              : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {conteoImportantesHistorial}
+                        </span>
+                      </button>
                     </div>
                   </div>
 
@@ -2597,6 +2911,19 @@ export default function App() {
                             <td className="py-2 px-3 overflow-hidden">
                               <div className="min-w-0">
                                 <div className="flex items-start gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleImportanteExamen(item.id)}
+                                    className={`p-0.5 cursor-pointer shrink-0 mt-0.5 transition-transform hover:scale-110 ${
+                                      item.importante
+                                        ? 'text-amber-500 hover:text-amber-600'
+                                        : 'text-slate-300 dark:text-slate-600 hover:text-amber-400'
+                                    }`}
+                                    title={item.importante ? 'Quitar marca de importante' : 'Marcar prueba como importante / relevante'}
+                                    aria-label={item.importante ? 'Quitar marca de importante' : 'Marcar como importante'}
+                                  >
+                                    <i className={`${item.importante ? 'fa-solid' : 'fa-regular'} fa-star text-xs`}></i>
+                                  </button>
                                   <span
                                     className="font-bold text-slate-900 dark:text-white leading-snug whitespace-normal break-words text-xs block"
                                     title={item.titulo}
@@ -2952,9 +3279,24 @@ export default function App() {
                           </div>
 
                           <div className="flex items-start justify-between gap-1.5">
-                            <h4 className="text-xs font-black text-slate-900 dark:text-white leading-snug whitespace-normal break-words">
-                              {item.titulo}
-                            </h4>
+                            <div className="flex items-start gap-1.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleImportanteExamen(item.id)}
+                                className={`p-0.5 cursor-pointer shrink-0 mt-0.5 transition-transform hover:scale-110 ${
+                                  item.importante
+                                    ? 'text-amber-500 hover:text-amber-600'
+                                    : 'text-slate-300 dark:text-slate-600 hover:text-amber-400'
+                                }`}
+                                title={item.importante ? 'Quitar marca de importante' : 'Marcar prueba como importante / relevante'}
+                                aria-label={item.importante ? 'Quitar marca de importante' : 'Marcar como importante'}
+                              >
+                                <i className={`${item.importante ? 'fa-solid' : 'fa-regular'} fa-star text-xs`}></i>
+                              </button>
+                              <h4 className="text-xs font-black text-slate-900 dark:text-white leading-snug whitespace-normal break-words">
+                                {item.titulo}
+                              </h4>
+                            </div>
                             <button
                               type="button"
                               onClick={() => solicitarRenombrarExamen(item.id, item.titulo)}
@@ -3265,7 +3607,15 @@ export default function App() {
         onCopiaRestaurada={(res, modoAplicado, nombreArchivo) =>
           aplicarResultadoRestauracion(res, modoAplicado, nombreArchivo)
         }
+        onIniciarExportacionConProgreso={handleIniciarExportacionConProgreso}
+        onIniciarImportacionConProgreso={handleIniciarImportacionConProgreso}
         onNotificar={mostrarToast}
+      />
+
+      {/* VENTANA COMPACTA DE PROGRESO (0% -> 100%) PARA EXPORTACIÓN E IMPORTACIÓN DE COPIAS DE SEGURIDAD */}
+      <ProgresoCopiaSeguridadModal
+        progreso={progresoCopiaSeguridad}
+        onClose={() => setProgresoCopiaSeguridad(null)}
       />
 
       {/* MODAL: PREGUNTAR AL RECUPERAR TEST SI REVISAR O REPETIR DE NUEVO */}
