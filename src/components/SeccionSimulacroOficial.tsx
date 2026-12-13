@@ -16,7 +16,9 @@ import {
   AMBITOS_INFO,
   AMBITOS_LISTA,
   CATEGORIAS_EXAMEN_INFO,
+  convertirRespuestasAPreguntaId,
   deducirCategoriaExamen,
+  resolverOpcionCanonicaId,
 } from '../utils/jsonExamHelper';
 import {
   LISTA_10_TEMAS_INFORMATICA_NORMALIZADOS,
@@ -1575,8 +1577,11 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
     if (simulacroFinalizado) return;
     if (preguntasAnuladasIndices.has(idxPregunta)) return;
 
+    const pregObj = simulacroActivo?.preguntas[idxPregunta];
+    const letraCanon = resolverOpcionCanonicaId(pregObj, letraOpcion) || letraOpcion.trim().toUpperCase();
+
     const actual = respuestasUsuario[idxPregunta];
-    if (actual === letraOpcion) {
+    if (actual === letraCanon) {
       setRespuestasUsuario((prev) => {
         const copia = { ...prev };
         delete copia[idxPregunta];
@@ -1587,14 +1592,13 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
 
     setRespuestasUsuario((prev) => ({
       ...prev,
-      [idxPregunta]: letraOpcion,
+      [idxPregunta]: letraCanon,
     }));
 
-    if (modalidadCorreccion === 'paso_a_paso' && simulacroActivo?.preguntas[idxPregunta]) {
-      const preg = simulacroActivo.preguntas[idxPregunta];
-      registrarRespuestasEnControlFalladas([preg], { 0: letraOpcion });
+    if (modalidadCorreccion === 'paso_a_paso' && pregObj) {
+      registrarRespuestasEnControlFalladas([pregObj], { 0: letraCanon });
       if (onRegistrarResultadoPreguntas) {
-        onRegistrarResultadoPreguntas([preg], { 0: letraOpcion });
+        onRegistrarResultadoPreguntas([pregObj], { 0: letraCanon });
       }
     }
   };
@@ -1666,18 +1670,37 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
 
     const fechaAhoraISO = new Date().toISOString();
 
+    const preguntasEvaluadas: PreguntaExamen[] = simulacroActivo.preguntas.map((p, idx) => {
+      const esAnulada = preguntasAnuladasIndices.has(idx);
+      const esReservaActiva =
+        evalP1.reservasActivadasSet.has(idx) || evalP2.reservasActivadasSet.has(idx);
+      const activaEnEvaluacion = p.esReserva ? esReservaActiva : !esAnulada;
+      return {
+        ...p,
+        esAnulada,
+        activaEnEvaluacion,
+      };
+    });
+
+    const respuestasCanonicasPorId = convertirRespuestasAPreguntaId(
+      respuestasUsuario,
+      preguntasEvaluadas,
+      { formatoClavesEntrada: 'indice' }
+    );
+
     // Actualizar control de preguntas falladas: cualquier pregunta respondida y acertada deja de figurar como fallada
     registrarRespuestasEnControlFalladas(
-      simulacroActivo.preguntas,
+      preguntasEvaluadas,
       respuestasUsuario,
       fechaAhoraISO
     );
     if (onRegistrarResultadoPreguntas) {
-      onRegistrarResultadoPreguntas(simulacroActivo.preguntas, respuestasUsuario);
+      onRegistrarResultadoPreguntas(preguntasEvaluadas, respuestasUsuario);
     }
 
     const examenEvaluado: ExamenCompleto = {
       ...simulacroActivo,
+      preguntas: preguntasEvaluadas,
       soloHistorial: true,
       resultado: {
         puntuacionDirecta,
@@ -1691,7 +1714,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
         anuladas: preguntasAnuladasIndices.size,
         reservasUsadas: evalP1.reservasActivadasSet.size + evalP2.reservasActivadasSet.size,
         preguntasEvaluadasTotal: totalEvaluadas,
-        respuestasUsuario: { ...respuestasUsuario },
+        respuestasUsuario: respuestasCanonicasPorId,
         fechaRealizacion: fechaAhoraISO,
       },
     };

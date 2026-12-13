@@ -1825,6 +1825,95 @@ export function obtenerMapaPreguntasSuperadasStorage(): Record<string, string> {
  * - Si el usuario acierta una pregunta, queda marcada como superada (deja de estar como pregunta fallada).
  * - Si el usuario falla una pregunta, se elimina de superadas para que vuelva al circuito de repaso de fallos.
  */
+/**
+ * Normaliza un mapa `respuestasUsuario` (compatible tanto con claves canónicas `pregunta.id`
+ * como con el formato heredado 0-indexed) a índice de array `0..N-1` y letra canónica en mayúsculas.
+ */
+function normalizarRespuestasPorIndiceClasificador(
+  respuestasUsuario: Record<number, string> | undefined | null,
+  preguntas: PreguntaExamen[],
+  referenciaResultado?: { aciertos?: number; fallos?: number }
+): Record<number, string> {
+  if (!respuestasUsuario || !Array.isArray(preguntas) || preguntas.length === 0) return {};
+
+  const entradas = Object.entries(respuestasUsuario).filter(
+    ([k, v]) => !isNaN(Number(k)) && typeof v === 'string' && v.trim().length > 0
+  );
+  if (entradas.length === 0) return {};
+
+  const total = preguntas.length;
+  const idMap = new Map<number, number>();
+  preguntas.forEach((p, idx) => {
+    if (typeof p.id === 'number' && !idMap.has(p.id)) {
+      idMap.set(p.id, idx);
+    }
+  });
+
+  const porIndice: Record<number, string> = {};
+  const porId: Record<number, string> = {};
+  for (const [k, v] of entradas) {
+    const num = Number(k);
+    const val = v.trim().toUpperCase();
+    if (num >= 0 && num < total) {
+      porIndice[num] = val;
+    }
+    if (idMap.has(num)) {
+      porId[idMap.get(num)!] = val;
+    } else if (num >= 0 && num < total) {
+      porId[num] = val;
+    }
+  }
+
+  const keys = entradas.map(([k]) => Number(k));
+  const tieneCero = keys.includes(0);
+
+  if (tieneCero && !idMap.has(0)) {
+    return porIndice;
+  }
+  if (!tieneCero && keys.some((k) => k >= total && idMap.has(k))) {
+    return porId;
+  }
+
+  if (referenciaResultado && typeof referenciaResultado.aciertos === 'number') {
+    const contar = (mapa: Record<number, string>) => {
+      let ac = 0;
+      let fa = 0;
+      const tieneActiva = preguntas.some((p) => typeof p.activaEnEvaluacion === 'boolean');
+      preguntas.forEach((p, i) => {
+        const activa = tieneActiva
+          ? p.activaEnEvaluacion === true && !p.esAnulada
+          : !p.esAnulada && !p.esReserva;
+        if (!activa) return;
+        const r = mapa[i];
+        if (!r) return;
+        const corr = p.opciones?.find((o) => o.esCorrecta)?.id?.toString().trim().toUpperCase();
+        if (corr && r === corr) ac++;
+        else fa++;
+      });
+      return { ac, fa };
+    };
+    const eId = contar(porId);
+    const eIdx = contar(porIndice);
+    const dId =
+      Math.abs(eId.ac - referenciaResultado.aciertos) +
+      (typeof referenciaResultado.fallos === 'number'
+        ? Math.abs(eId.fa - referenciaResultado.fallos)
+        : 0);
+    const dIdx =
+      Math.abs(eIdx.ac - referenciaResultado.aciertos) +
+      (typeof referenciaResultado.fallos === 'number'
+        ? Math.abs(eIdx.fa - referenciaResultado.fallos)
+        : 0);
+    if (dId < dIdx) return porId;
+    if (dIdx < dId) return porIndice;
+  }
+
+  if (!tieneCero && keys.every((k) => idMap.has(k))) {
+    return porId;
+  }
+  return porIndice;
+}
+
 export function registrarRespuestasEnControlFalladas(
   preguntas: PreguntaExamen[],
   respuestasUsuario: Record<number, string>,
@@ -1834,16 +1923,18 @@ export function registrarRespuestasEnControlFalladas(
   const ahora = fechaISO || new Date().toISOString();
   let huboCambio = false;
 
+  const respuestasNorm = normalizarRespuestasPorIndiceClasificador(respuestasUsuario, preguntas);
+
   preguntas.forEach((preg, idx) => {
     if (!preg || !preg.enunciado || !preg.opciones) return;
-    const resp = respuestasUsuario[idx];
+    const resp = respuestasNorm[idx];
     if (!resp) return;
     const opcCorr = preg.opciones.find((o) => o.esCorrecta);
     if (!opcCorr) return;
     const clave = normalizarClavePregunta(preg.enunciado);
     if (!clave) return;
 
-    if (resp === opcCorr.id) {
+    if (resp === opcCorr.id.toString().trim().toUpperCase()) {
       mapaActual[clave] = ahora;
       huboCambio = true;
     } else {
@@ -1910,7 +2001,11 @@ export function extraerPreguntasFalladasConsolidadas(
   });
 
   historialConIndice.forEach(({ ex }) => {
-    const respMap = ex.resultado?.respuestasUsuario || {};
+    const respMap = normalizarRespuestasPorIndiceClasificador(
+      ex.resultado?.respuestasUsuario || {},
+      ex.preguntas,
+      ex.resultado
+    );
     const fechaCompletaEx = ex.resultado?.fechaRealizacion || ex.fecha || new Date().toISOString();
     const fechaEx = fechaCompletaEx.split('T')[0];
 
@@ -1946,9 +2041,10 @@ export function extraerPreguntasFalladasConsolidadas(
       const opcCorr = preg.opciones.find((o) => o.esCorrecta);
       if (!opcCorr) return;
 
+      const idCorr = opcCorr.id.toString().trim().toUpperCase();
       const contestada = respU !== undefined && respU !== null && respU !== '';
-      const esAcierto = contestada && respU === opcCorr.id;
-      const esFallo = contestada && respU !== opcCorr.id;
+      const esAcierto = contestada && respU === idCorr;
+      const esFallo = contestada && respU !== idCorr;
       const esBlanco = !contestada;
 
       const existente = mapa.get(clave);

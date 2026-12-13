@@ -26,6 +26,8 @@ import {
   obtenerRecursosArgumentacionDePregunta,
   guardarEnLocalStorageSeguro,
   validarOpcionesIncompletasExamen,
+  normalizarMapaRespuestas,
+  resolverOpcionCanonicaId,
 } from '../utils/jsonExamHelper';
 import {
   leerDatoPersistenteSincrono,
@@ -437,7 +439,11 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       setExamenActivo(normalizado);
       setPreguntaActualIdx(0);
       const respuestasPrevias = normalizado.resultado?.respuestasUsuario
-        ? (normalizado.resultado.respuestasUsuario as Record<number, 'A' | 'B' | 'C' | 'D'>)
+        ? normalizarMapaRespuestas(
+            normalizado.resultado.respuestasUsuario,
+            normalizado.preguntas,
+            { referenciaResultado: normalizado.resultado }
+          )
         : {};
       setRespuestasUsuario(respuestasPrevias);
       setDudosasUsuario({});
@@ -669,7 +675,8 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       respuestasUsuario,
       examenActivo.tipo,
       tiempoTranscurridoSegundos,
-      examenActivo.resultado?.fechaRealizacion || examenActivo.fecha
+      examenActivo.resultado?.fechaRealizacion || examenActivo.fecha,
+      { formatoClavesEntrada: 'indice' }
     );
 
     const examenActualizado: ExamenCompleto = {
@@ -925,6 +932,11 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       return;
     }
 
+    const pregActualObj = examenActivo?.preguntas[preguntaActualIdx];
+    const opcionIdCanon = (
+      resolverOpcionCanonicaId(pregActualObj, opcionId) || opcionId
+    ) as 'A' | 'B' | 'C' | 'D';
+
     // Cancelar cualquier temporizador de auto-avance previo
     if (autoAvanceTimerRef.current) {
       clearTimeout(autoAvanceTimerRef.current);
@@ -932,7 +944,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     }
 
     // Si la opción pulsada es la que ya estaba marcada, permitir desmarcarla (dejar en blanco)
-    if (respuestasUsuario[preguntaActualIdx] === opcionId) {
+    if (respuestasUsuario[preguntaActualIdx] === opcionIdCanon) {
       const nuevasRespuestas = { ...respuestasUsuario };
       delete nuevasRespuestas[preguntaActualIdx];
       setRespuestasUsuario(nuevasRespuestas);
@@ -941,15 +953,14 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
 
     setRespuestasUsuario({
       ...respuestasUsuario,
-      [preguntaActualIdx]: opcionId,
+      [preguntaActualIdx]: opcionIdCanon,
     });
 
     // En modo paso a paso, si el usuario acierta una pregunta que antes estaba fallada, queda registrada inmediatamente como superada
-    if (modoCorreccion === 'paso_a_paso' && examenActivo?.preguntas[preguntaActualIdx]) {
-      const pregActual = examenActivo.preguntas[preguntaActualIdx];
-      registrarRespuestasEnControlFalladas([pregActual], { 0: opcionId });
+    if (modoCorreccion === 'paso_a_paso' && pregActualObj) {
+      registrarRespuestasEnControlFalladas([pregActualObj], { 0: opcionIdCanon });
       if (onRegistrarResultadoPreguntas) {
-        onRegistrarResultadoPreguntas([pregActual], { 0: opcionId });
+        onRegistrarResultadoPreguntas([pregActualObj], { 0: opcionIdCanon });
       }
     }
 
@@ -1036,26 +1047,29 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     const fechaAhoraISO = new Date().toISOString();
     const fechaHoyYMD = fechaAhoraISO.split('T')[0];
 
-    const { resultado, preguntasConSustitucion } = calcularResultadoExamenConReservas(
-      examenActivo.preguntas,
-      respuestasUsuario,
-      examenActivo.tipo,
-      tiempoTranscurridoSegundos,
-      fechaAhoraISO
-    );
+    const { resultado, preguntasConSustitucion, respuestasPorIndice } =
+      calcularResultadoExamenConReservas(
+        examenActivo.preguntas,
+        respuestasUsuario,
+        examenActivo.tipo,
+        tiempoTranscurridoSegundos,
+        fechaAhoraISO,
+        { formatoClavesEntrada: 'indice' }
+      );
 
     // Registrar respuestas en el control de preguntas falladas para que las acertadas dejen de figurar como falladas
     registrarRespuestasEnControlFalladas(
-      examenActivo.preguntas,
-      resultado.respuestasUsuario,
+      preguntasConSustitucion,
+      respuestasPorIndice,
       fechaAhoraISO
     );
     if (onRegistrarResultadoPreguntas) {
-      onRegistrarResultadoPreguntas(examenActivo.preguntas, resultado.respuestasUsuario);
+      onRegistrarResultadoPreguntas(preguntasConSustitucion, respuestasPorIndice);
     }
 
     const examenConResultado: ExamenCompleto = {
       ...examenActivo,
+      preguntas: preguntasConSustitucion,
       fecha: fechaHoyYMD,
       resultado: {
         ...resultado,
@@ -1064,7 +1078,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       anotaciones,
     };
 
-    setRespuestasUsuario(resultado.respuestasUsuario as Record<number, 'A' | 'B' | 'C' | 'D'>);
+    setRespuestasUsuario(respuestasPorIndice);
     setExamenActivo(examenConResultado);
     setExamenFinalizado(true);
     onExamenGuardado(examenConResultado);

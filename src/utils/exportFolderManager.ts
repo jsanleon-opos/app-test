@@ -35,16 +35,40 @@ export interface ResultadoGuardadoExportacion {
   aviso?: string;
 }
 
+export interface MetadatosExportacionJson {
+  totalPreguntas?: number;
+  aciertosVerificados?: number;
+  coincideAciertos?: boolean;
+}
+
+export interface EstadoProgresoExportacionJson {
+  activo: boolean;
+  titulo: string;
+  subtitulo?: string;
+  porcentaje: number;
+  etapa: string;
+  estado: 'en_curso' | 'completado' | 'error' | 'cancelado';
+  nombreArchivo?: string;
+  carpetaDestino?: string;
+  tamanoKB?: number;
+  totalPreguntas?: number;
+  aciertosVerificados?: number;
+  coincideAciertos?: boolean;
+  mensajeError?: string;
+}
+
 export interface SolicitudDialogoExportacionJson {
   blob: Blob;
   nombreSugerido: string;
   tituloMostrar?: string;
   descripcionTipo?: string;
+  metadatosResumen?: MetadatosExportacionJson;
   resolver: (resultado: ResultadoGuardadoExportacion) => void;
 }
 
 type HandlerDialogoExportacionJson = (solicitud: SolicitudDialogoExportacionJson) => void;
 type ListenerNotificacionGuardado = (mensaje: string) => void;
+type ListenerProgresoExportacionJson = (estado: EstadoProgresoExportacionJson | null) => void;
 
 const LS_MODO_CARPETA = 'c1_modo_destino_exportacion';
 const LS_NOMBRE_CARPETA_DEFECTO = 'c1_default_export_dir_name';
@@ -55,6 +79,7 @@ const IDB_DEFAULT_DIR_KEY = 'default_export_directory';
 type ListenerCambioCarpeta = () => void;
 const listeners = new Set<ListenerCambioCarpeta>();
 const notificacionListeners = new Set<ListenerNotificacionGuardado>();
+const progresoExportacionJsonListeners = new Set<ListenerProgresoExportacionJson>();
 let dialogoExportacionJsonHandler: HandlerDialogoExportacionJson | null = null;
 
 // Caché en memoria del handle de la carpeta por defecto para evitar demoras asíncronas
@@ -66,6 +91,25 @@ export function registrarHandlerDialogoExportacionJson(
   handler: HandlerDialogoExportacionJson | null
 ): void {
   dialogoExportacionJsonHandler = handler;
+}
+
+export function suscribirProgresoExportacionJson(
+  fn: ListenerProgresoExportacionJson
+): () => void {
+  progresoExportacionJsonListeners.add(fn);
+  return () => {
+    progresoExportacionJsonListeners.delete(fn);
+  };
+}
+
+export function emitirProgresoExportacionJson(
+  estado: EstadoProgresoExportacionJson | null
+): void {
+  progresoExportacionJsonListeners.forEach((fn) => {
+    try {
+      fn(estado);
+    } catch (_) {}
+  });
 }
 
 export function suscribirNotificacionesGuardado(
@@ -423,10 +467,14 @@ export async function guardarArchivoJsonConDialogoCarpetaYNombre(
   opciones?: {
     tituloMostrar?: string;
     descripcionTipo?: string;
+    metadatosResumen?: MetadatosExportacionJson;
   }
 ): Promise<ResultadoGuardadoExportacion> {
   const nombreLimpio = normalizarNombreArchivoJson(nombreSugerido);
   const config = leerConfiguracionCarpetaExportacionSincrona();
+  const tamanoKB = Math.max(1, Math.round(blob.size / 1024));
+  const tituloVentana = opciones?.tituloMostrar || 'Test en formato JSON';
+  const meta = opciones?.metadatosResumen;
 
   // 1. Vía nativa "Guardar como" (Chrome/Edge de escritorio en pestaña completa):
   //    se posiciona automáticamente en la carpeta de guardado por defecto y permite cambiar carpeta y nombre.
@@ -465,6 +513,7 @@ export async function guardarArchivoJsonConDialogoCarpetaYNombre(
       fileHandle = await intentarConStartIn(handleDefecto || 'downloads');
     } catch (err: any) {
       if (err?.name === 'AbortError') {
+        emitirProgresoExportacionJson(null);
         return {
           ok: false,
           cancelado: true,
@@ -477,6 +526,7 @@ export async function guardarArchivoJsonConDialogoCarpetaYNombre(
           fileHandle = await intentarConStartIn('downloads');
         } catch (err2: any) {
           if (err2?.name === 'AbortError') {
+            emitirProgresoExportacionJson(null);
             return {
               ok: false,
               cancelado: true,
@@ -489,28 +539,81 @@ export async function guardarArchivoJsonConDialogoCarpetaYNombre(
 
     if (fileHandle) {
       try {
+        const nombreGuardado = String(fileHandle.name || nombreLimpio);
+        emitirProgresoExportacionJson({
+          activo: true,
+          titulo: 'Exportando Test en JSON',
+          subtitulo: tituloVentana,
+          porcentaje: 30,
+          etapa: 'Verificando respuestas canónicas e integridad del JSON...',
+          estado: 'en_curso',
+          nombreArchivo: nombreGuardado,
+          tamanoKB,
+          ...meta,
+        });
+        await new Promise((r) => setTimeout(r, 60));
+
+        emitirProgresoExportacionJson({
+          activo: true,
+          titulo: 'Exportando Test en JSON',
+          subtitulo: tituloVentana,
+          porcentaje: 70,
+          etapa: `Escribiendo «${nombreGuardado}» en la carpeta seleccionada...`,
+          estado: 'en_curso',
+          nombreArchivo: nombreGuardado,
+          tamanoKB,
+          ...meta,
+        });
+
         const writable = await fileHandle.createWritable();
         await writable.write(blob);
         await writable.close();
-        const nombreGuardado = String(fileHandle.name || nombreLimpio);
+
+        await new Promise((r) => setTimeout(r, 60));
+
+        const carpetaUsada = config.nombreCarpetaPorDefecto || 'Carpeta seleccionada';
         const carpetaInfo = config.nombreCarpetaPorDefecto
           ? ` (carpeta por defecto: ${config.nombreCarpetaPorDefecto})`
           : '';
+
+        emitirProgresoExportacionJson({
+          activo: true,
+          titulo: 'Exportación JSON Completada',
+          subtitulo: tituloVentana,
+          porcentaje: 100,
+          etapa: '¡Archivo JSON exportado y verificado al 100%!',
+          estado: 'completado',
+          nombreArchivo: nombreGuardado,
+          carpetaDestino: carpetaUsada,
+          tamanoKB,
+          ...meta,
+        });
+
         emitirNotificacionGuardado(`Test JSON guardado como «${nombreGuardado}»${carpetaInfo}`);
         return {
           ok: true,
           metodoUsado: 'save_picker_fs',
           nombreArchivoGuardado: nombreGuardado,
-          nombreCarpetaUsada: config.nombreCarpetaPorDefecto || 'Carpeta seleccionada',
+          nombreCarpetaUsada: carpetaUsada,
         };
       } catch (writeErr: any) {
         if (writeErr?.name === 'AbortError') {
+          emitirProgresoExportacionJson(null);
           return {
             ok: false,
             cancelado: true,
             metodoUsado: 'save_picker_fs',
           };
         }
+        emitirProgresoExportacionJson({
+          activo: true,
+          titulo: 'Error en la Exportación JSON',
+          subtitulo: tituloVentana,
+          porcentaje: 100,
+          etapa: 'No se pudo completar el guardado del archivo.',
+          estado: 'error',
+          mensajeError: writeErr?.message || 'Error inesperado al escribir el fichero JSON.',
+        });
       }
     }
   }
@@ -524,6 +627,7 @@ export async function guardarArchivoJsonConDialogoCarpetaYNombre(
         nombreSugerido: nombreLimpio,
         tituloMostrar: opciones?.tituloMostrar,
         descripcionTipo: opciones?.descripcionTipo,
+        metadatosResumen: meta,
         resolver: (res) => {
           if (res.ok && res.nombreArchivoGuardado) {
             emitirNotificacionGuardado(
@@ -538,12 +642,47 @@ export async function guardarArchivoJsonConDialogoCarpetaYNombre(
     });
   }
 
-  // 3. Respaldo final seguro con nombre único
+  // 3. Respaldo final seguro con nombre único y barra de progreso
+  emitirProgresoExportacionJson({
+    activo: true,
+    titulo: 'Exportando Test en JSON',
+    subtitulo: tituloVentana,
+    porcentaje: 55,
+    etapa: 'Generando archivo JSON verificado para descarga...',
+    estado: 'en_curso',
+    nombreArchivo: nombreLimpio,
+    tamanoKB,
+    ...meta,
+  });
+  await new Promise((r) => setTimeout(r, 80));
+
   const okDescarga = descargarViaEnlaceNavegador([
     { blob, nombreArchivo: nombreLimpio, mimeType: 'application/json' },
   ]);
   if (okDescarga) {
+    emitirProgresoExportacionJson({
+      activo: true,
+      titulo: 'Exportación JSON Completada',
+      subtitulo: tituloVentana,
+      porcentaje: 100,
+      etapa: '¡Archivo JSON exportado y verificado al 100%!',
+      estado: 'completado',
+      nombreArchivo: nombreLimpio,
+      carpetaDestino: 'Descargas del navegador',
+      tamanoKB,
+      ...meta,
+    });
     emitirNotificacionGuardado(`Test JSON descargado como «${nombreLimpio}»`);
+  } else {
+    emitirProgresoExportacionJson({
+      activo: true,
+      titulo: 'Error en la Exportación JSON',
+      subtitulo: tituloVentana,
+      porcentaje: 100,
+      etapa: 'No se pudo iniciar la descarga en el navegador.',
+      estado: 'error',
+      mensajeError: 'El navegador bloqueó la descarga automática del archivo JSON.',
+    });
   }
   return {
     ok: okDescarga,

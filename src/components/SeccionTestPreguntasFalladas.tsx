@@ -13,6 +13,10 @@ import {
   registrarRespuestasEnControlFalladas,
 } from '../utils/tematicaClassifier';
 import { obtenerUrlBOEParaNorma, renderizarTextoConEnlacesBOE } from '../utils/boeUrlHelper';
+import {
+  convertirRespuestasAPreguntaId,
+  resolverOpcionCanonicaId,
+} from '../utils/jsonExamHelper';
 import { SelectorLeyesEInformaticaModal } from './SelectorLeyesEInformaticaModal';
 import { ConfirmarEvaluacionModal } from './ConfirmarEvaluacionModal';
 import { GestorRecursosArgumentacionPregunta } from './GestorRecursosArgumentacionPregunta';
@@ -312,8 +316,12 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
   // Marcar / Desmarcar opción
   const handleSeleccionarOpcion = (idxPregunta: number, letraOpcion: string) => {
     if (testFinalizado) return;
+    const pregObj = testActivo?.preguntas[idxPregunta];
+    const letraCanon =
+      resolverOpcionCanonicaId(pregObj, letraOpcion) || letraOpcion.trim().toUpperCase();
+
     const actual = respuestasUsuario[idxPregunta];
-    if (actual === letraOpcion) {
+    if (actual === letraCanon) {
       setRespuestasUsuario((prev) => {
         const copia = { ...prev };
         delete copia[idxPregunta];
@@ -322,15 +330,14 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
       return;
     }
 
-    setRespuestasUsuario((prev) => ({ ...prev, [idxPregunta]: letraOpcion }));
+    setRespuestasUsuario((prev) => ({ ...prev, [idxPregunta]: letraCanon }));
 
     // Si estamos en modalidad paso a paso, registrar inmediatamente si la pregunta fue acertada para desmarcarla como fallada
-    if (modalidadCorreccion === 'paso_a_paso' && testActivo?.preguntas[idxPregunta]) {
-      const preg = testActivo.preguntas[idxPregunta];
-      registrarRespuestasEnControlFalladas([preg], { 0: letraOpcion });
+    if (modalidadCorreccion === 'paso_a_paso' && pregObj) {
+      registrarRespuestasEnControlFalladas([pregObj], { 0: letraCanon });
       setVersionSuperadas((v) => v + 1);
       if (onRegistrarResultadoPreguntas) {
-        onRegistrarResultadoPreguntas([preg], { 0: letraOpcion });
+        onRegistrarResultadoPreguntas([pregObj], { 0: letraCanon });
       }
     }
   };
@@ -419,6 +426,12 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
       onRegistrarResultadoPreguntas(testActivo.preguntas, respuestasUsuario);
     }
 
+    const respuestasCanonicasPorId = convertirRespuestasAPreguntaId(
+      respuestasUsuario,
+      testActivo.preguntas,
+      { formatoClavesEntrada: 'indice' }
+    );
+
     const examenConResultado: ExamenCompleto = {
       ...testActivo,
       soloHistorial: true,
@@ -431,7 +444,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
         aciertos,
         fallos,
         blancos,
-        respuestasUsuario: { ...respuestasUsuario },
+        respuestasUsuario: respuestasCanonicasPorId,
         fechaRealizacion: fechaAhoraISO,
       },
     };

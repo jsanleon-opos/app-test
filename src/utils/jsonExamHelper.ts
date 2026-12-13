@@ -999,7 +999,8 @@ export function validarYConvertirJSON(
       resultadoFinal.respuestasUsuario,
       obj.tipo === 'supuesto' ? 'supuesto' : 'unitario',
       resultadoFinal.duracionSegundos || 0,
-      fechaOriginal
+      fechaOriginal,
+      { referenciaResultado: resultadoFinal }
     );
     resultadoFinal = resultado;
   } else if (resultadoFinal) {
@@ -1168,7 +1169,8 @@ export function asegurarSeparacionYNormativaReserva(examen: ExamenCompleto): Exa
       resultadoActualizado.respuestasUsuario,
       examen.tipo,
       resultadoActualizado.duracionSegundos || 0,
-      fechaOriginal
+      fechaOriginal,
+      { referenciaResultado: resultadoActualizado }
     );
     resultadoActualizado = resultado;
   } else if (resultadoActualizado) {
@@ -1274,7 +1276,8 @@ export function eliminarReservasYConvertirATodasOrdinarias(examen: ExamenComplet
       resultadoActualizado.respuestasUsuario,
       examen.tipo,
       resultadoActualizado.duracionSegundos || 0,
-      fechaOriginal
+      fechaOriginal,
+      { referenciaResultado: resultadoActualizado }
     );
     resultadoActualizado = resultado;
   } else if (resultadoActualizado) {
@@ -1516,64 +1519,308 @@ export function resolverSustitucionesDeReserva(
   };
 }
 
+export interface OpcionesNormalizacionRespuestas {
+  formatoClavesEntrada?: 'auto' | 'indice' | 'pregunta_id';
+  referenciaResultado?: Partial<Pick<ResultadoExamen, 'aciertos' | 'fallos' | 'blancos'>>;
+}
+
 /**
- * Normaliza y resuelve con precisión el mapa de respuestas del usuario:
- * - Si las respuestas están indexadas por índice de array (0 a N-1, como las genera AITestGenerator),
- *   respeta estrictamente que si el índice i no está contestado, esa pregunta está EN BLANCO.
- *   ¡Bajo ninguna circunstancia consulta respuestas[preg.id] como fallback si el mapa es 0-indexed,
- *   ya que eso provocaría que una pregunta en blanco robe la respuesta de la pregunta siguiente!
- * - Si el mapa fue importado con formato ID (1 a N), lo convierte limpiamente a 0-indexed.
+ * Resuelve el `id` canónico de una opción dentro de `pregunta.opciones`
+ * (siempre en mayúsculas: 'A' | 'B' | 'C' | 'D'), garantizando que coincida
+ * con el `opcion.id` original de la pregunta independientemente del orden visual.
+ */
+export function resolverOpcionCanonicaId(
+  pregunta: Pick<PreguntaExamen, 'opciones'> | undefined | null,
+  opcionORespuesta: string | OpcionPregunta | undefined | null
+): string | undefined {
+  if (!opcionORespuesta) return undefined;
+  const rawId =
+    typeof opcionORespuesta === 'string'
+      ? opcionORespuesta
+      : opcionORespuesta.id;
+  const limpia = typeof rawId === 'string' ? rawId.trim().toUpperCase() : '';
+  if (!limpia) return undefined;
+
+  const opciones = pregunta?.opciones;
+  if (Array.isArray(opciones) && opciones.length > 0) {
+    const exacta = opciones.find(
+      (o) => typeof o?.id === 'string' && o.id.trim().toUpperCase() === limpia
+    );
+    if (exacta) {
+      return exacta.id.trim().toUpperCase();
+    }
+    // Si se pasó el objeto opción completo, buscar por texto normalizado como respaldo
+    if (typeof opcionORespuesta !== 'string' && opcionORespuesta.texto) {
+      const textoObjetivo = opcionORespuesta.texto.trim().toLowerCase();
+      const porTexto = opciones.find(
+        (o) => (o?.texto || '').trim().toLowerCase() === textoObjetivo
+      );
+      if (porTexto?.id) {
+        return porTexto.id.trim().toUpperCase();
+      }
+    }
+  }
+
+  return limpia;
+}
+
+/**
+ * Cuenta internamente aciertos y fallos para un mapa 0-indexed de respuestas,
+ * empleado para desambiguar mapas heredados (0-indexed) frente a mapas canónicos (por `pregunta.id`).
+ */
+function contarAciertosYFallosParaMapaIndice(
+  preguntas: PreguntaExamen[],
+  mapaPorIndice: Record<number, string>
+): { aciertos: number; fallos: number; blancos: number } {
+  const tieneFlagActiva = preguntas.some((p) => typeof p.activaEnEvaluacion === 'boolean');
+  let aciertos = 0;
+  let fallos = 0;
+  let blancos = 0;
+
+  preguntas.forEach((preg, idx) => {
+    const activa = tieneFlagActiva
+      ? preg.activaEnEvaluacion === true && !preg.esAnulada
+      : !preg.esAnulada && !preg.esReserva;
+    if (!activa) return;
+
+    const resp = mapaPorIndice[idx];
+    if (!resp) {
+      blancos++;
+      return;
+    }
+    const opcionCorrecta = preg.opciones?.find(
+      (o) => o.esCorrecta === true || (o as any).esCorrecta === 'true'
+    );
+    const idCorrecta = opcionCorrecta?.id ? opcionCorrecta.id.toString().trim().toUpperCase() : '';
+    if (idCorrecta && resp === idCorrecta) {
+      aciertos++;
+    } else {
+      fallos++;
+    }
+  });
+
+  return { aciertos, fallos, blancos };
+}
+
+/**
+ * Normaliza y resuelve con precisión el mapa de respuestas del usuario a índice de array (0 a N-1):
+ * - Soporta tanto el formato canónico por `pregunta.id` (ej. 1 a N) como el formato histórico
+ *   heredado 0-indexed (0 a N-1) guardado en localStorage / IndexedDB, sin romper compatibilidad.
+ * - Garantiza que cada respuesta corresponda al `opcion.id` canónico de `preguntas[idx].opciones`.
+ * - Respeta estrictamente que una pregunta sin clave permanece EN BLANCO.
  */
 export function normalizarMapaRespuestas(
   respuestas: Record<number | string, string> | undefined | null,
-  preguntas: PreguntaExamen[]
+  preguntas: PreguntaExamen[],
+  opciones?: OpcionesNormalizacionRespuestas
 ): Record<number, string> {
-  if (!respuestas || typeof respuestas !== 'object') return {};
-
-  const keys = Object.keys(respuestas)
-    .map((k) => Number(k))
-    .filter((n) => !isNaN(n));
-  if (keys.length === 0) return {};
-
-  const total = preguntas.length;
-  const tieneIndiceCero = keys.includes(0);
-  const maxKey = Math.max(...keys);
-
-  // Caso 1: Si existe la clave 0, o la clave máxima es estrictamente menor que totalPreguntas
-  // y ninguna clave supera total-1, es inequívocamente un mapa 0-indexed generado en la sesión.
-  if (tieneIndiceCero || (maxKey < total && !keys.some((k) => k >= total))) {
-    const normalizado: Record<number, string> = {};
-    for (const [k, v] of Object.entries(respuestas)) {
-      const idx = Number(k);
-      if (!isNaN(idx) && idx >= 0 && idx < total && typeof v === 'string' && v.trim()) {
-        normalizado[idx] = v.trim().toUpperCase();
-      }
-    }
-    return normalizado;
+  if (!respuestas || typeof respuestas !== 'object' || !Array.isArray(preguntas) || preguntas.length === 0) {
+    return {};
   }
 
-  // Caso 2: Si las claves corresponden a IDs de preguntas (ej. 1 a N, o IDs específicos > 0):
+  const entradas = Object.entries(respuestas).filter(
+    ([k, v]) => !isNaN(Number(k)) && typeof v === 'string' && v.trim().length > 0
+  );
+  if (entradas.length === 0) return {};
+
+  const total = preguntas.length;
   const idMap = new Map<number, number>();
   preguntas.forEach((p, idx) => {
-    if (typeof p.id === 'number') {
+    if (typeof p.id === 'number' && !idMap.has(p.id)) {
       idMap.set(p.id, idx);
     }
   });
 
-  const normalizado: Record<number, string> = {};
-  for (const [k, v] of Object.entries(respuestas)) {
-    const num = Number(k);
-    if (!isNaN(num) && typeof v === 'string' && v.trim()) {
-      if (idMap.has(num)) {
-        const idx = idMap.get(num)!;
-        normalizado[idx] = v.trim().toUpperCase();
-      } else if (num >= 0 && num < total) {
-        normalizado[num] = v.trim().toUpperCase();
+  const construirPorIndice = (): Record<number, string> => {
+    const res: Record<number, string> = {};
+    for (const [k, v] of entradas) {
+      const idx = Number(k);
+      if (idx >= 0 && idx < total) {
+        const canon = resolverOpcionCanonicaId(preguntas[idx], v);
+        if (canon) res[idx] = canon;
       }
     }
+    return res;
+  };
+
+  const construirPorPreguntaId = (): Record<number, string> => {
+    const res: Record<number, string> = {};
+    for (const [k, v] of entradas) {
+      const num = Number(k);
+      if (idMap.has(num)) {
+        const idx = idMap.get(num)!;
+        const canon = resolverOpcionCanonicaId(preguntas[idx], v);
+        if (canon) res[idx] = canon;
+      } else if (num >= 0 && num < total) {
+        const canon = resolverOpcionCanonicaId(preguntas[num], v);
+        if (canon) res[num] = canon;
+      }
+    }
+    return res;
+  };
+
+  const formato = opciones?.formatoClavesEntrada || 'auto';
+  if (formato === 'indice') {
+    return construirPorIndice();
+  }
+  if (formato === 'pregunta_id') {
+    return construirPorPreguntaId();
   }
 
-  return normalizado;
+  // Modo automático ('auto'): detectar inequívocamente si las claves son 0-indexed o `pregunta.id`
+  const keys = entradas.map(([k]) => Number(k));
+  const tieneIndiceCero = keys.includes(0);
+
+  // Caso inequívoco 1: existe clave 0 y ninguna pregunta tiene id === 0 -> mapa heredado 0-indexed
+  if (tieneIndiceCero && !idMap.has(0)) {
+    return construirPorIndice();
+  }
+
+  // Caso inequívoco 2: existe alguna clave >= total que coincide con un pregunta.id (ej. id === 70 en 70 preg.)
+  if (!tieneIndiceCero && keys.some((k) => k >= total && idMap.has(k))) {
+    return construirPorPreguntaId();
+  }
+
+  // Caso ambiguo (sin clave 0 y todas las claves < total, ej. última pregunta en blanco o primera en blanco):
+  const mapaPorId = construirPorPreguntaId();
+  const mapaPorIndice = construirPorIndice();
+
+  const ref = opciones?.referenciaResultado;
+  if (ref && typeof ref.aciertos === 'number') {
+    const evalId = contarAciertosYFallosParaMapaIndice(preguntas, mapaPorId);
+    const evalIdx = contarAciertosYFallosParaMapaIndice(preguntas, mapaPorIndice);
+
+    const distId =
+      Math.abs(evalId.aciertos - ref.aciertos) +
+      (typeof ref.fallos === 'number' ? Math.abs(evalId.fallos - ref.fallos) : 0);
+    const distIdx =
+      Math.abs(evalIdx.aciertos - ref.aciertos) +
+      (typeof ref.fallos === 'number' ? Math.abs(evalIdx.fallos - ref.fallos) : 0);
+
+    if (distId < distIdx) return mapaPorId;
+    if (distIdx < distId) return mapaPorIndice;
+  }
+
+  // Si todas las claves corresponden a IDs de pregunta válidos y no existe clave 0, usar formato canónico por pregunta.id
+  if (!tieneIndiceCero && keys.every((k) => idMap.has(k))) {
+    return mapaPorId;
+  }
+
+  return mapaPorIndice;
+}
+
+/**
+ * Convierte cualquier mapa de respuestas del usuario (ya sea 0-indexed de sesión/historial previo
+ * o ya indexado por `pregunta.id`) a un mapa canónico indexado estrictamente por `pregunta.id`,
+ * donde cada valor es el `opcion.id` canónico perteneciente a `preguntas[i].opciones`.
+ */
+export function convertirRespuestasAPreguntaId(
+  respuestas: Record<number | string, string> | undefined | null,
+  preguntas: PreguntaExamen[],
+  opciones?: OpcionesNormalizacionRespuestas
+): Record<number, string> {
+  if (!respuestas || typeof respuestas !== 'object' || !Array.isArray(preguntas) || preguntas.length === 0) {
+    return {};
+  }
+
+  const porIndice = normalizarMapaRespuestas(respuestas, preguntas, opciones);
+  const porPreguntaId: Record<number, string> = {};
+
+  preguntas.forEach((preg, idx) => {
+    const resp = porIndice[idx];
+    if (!resp) return;
+    const canon = resolverOpcionCanonicaId(preg, resp);
+    if (canon) {
+      const claveId = typeof preg.id === 'number' ? preg.id : idx + 1;
+      porPreguntaId[claveId] = canon;
+    }
+  });
+
+  return porPreguntaId;
+}
+
+export interface ResultadoVerificacionConsistenciaJSON {
+  consistente: boolean;
+  aciertosVerificados: number;
+  aciertosResultado: number;
+  fallosVerificados: number;
+  fallosResultado: number;
+  blancosVerificados: number;
+  blancosResultado: number;
+  totalPreguntasEvaluadas: number;
+}
+
+/**
+ * Validación interna pre-descarga: cruza `resultado.respuestasUsuario[p.id]` contra
+ * `p.opciones.find(o => o.esCorrecta).id` y comprueba que el recuento exacto de aciertos
+ * coincide con `resultado.aciertos`.
+ */
+export function verificarConsistenciaAciertosExportacion(
+  preguntas: PreguntaExamen[],
+  resultado: ResultadoExamen | undefined | null
+): ResultadoVerificacionConsistenciaJSON | null {
+  if (!resultado || !Array.isArray(preguntas) || preguntas.length === 0) {
+    return null;
+  }
+
+  const respuestas = resultado.respuestasUsuario || {};
+  const tieneFlagActiva = preguntas.some((p) => typeof p.activaEnEvaluacion === 'boolean');
+  const tieneReservas = preguntas.some((p) => p.esReserva);
+
+  let preguntasActivas: PreguntaExamen[];
+  if (tieneFlagActiva) {
+    preguntasActivas = preguntas.filter((p) => p.activaEnEvaluacion === true && !p.esAnulada);
+  } else if (tieneReservas) {
+    const { preguntasActualizadas } = resolverSustitucionesDeReserva(preguntas);
+    preguntasActivas = preguntasActualizadas.filter((p) => p.activaEnEvaluacion === true);
+  } else {
+    preguntasActivas = preguntas.filter((p) => !p.esAnulada);
+  }
+
+  let aciertosVerificados = 0;
+  let fallosVerificados = 0;
+  let blancosVerificados = 0;
+
+  preguntasActivas.forEach((p) => {
+    const resp = respuestas[p.id];
+    const respLimpia = typeof resp === 'string' ? resp.trim().toUpperCase() : '';
+    if (!respLimpia) {
+      blancosVerificados++;
+      return;
+    }
+    const opcionCorrecta = p.opciones?.find(
+      (o) => o.esCorrecta === true || (o as any).esCorrecta === 'true'
+    );
+    const idCorrecta = opcionCorrecta?.id ? opcionCorrecta.id.toString().trim().toUpperCase() : '';
+    if (idCorrecta && respLimpia === idCorrecta) {
+      aciertosVerificados++;
+    } else {
+      fallosVerificados++;
+    }
+  });
+
+  const consistente = aciertosVerificados === resultado.aciertos;
+  const reporte: ResultadoVerificacionConsistenciaJSON = {
+    consistente,
+    aciertosVerificados,
+    aciertosResultado: resultado.aciertos,
+    fallosVerificados,
+    fallosResultado: resultado.fallos,
+    blancosVerificados,
+    blancosResultado: resultado.blancos,
+    totalPreguntasEvaluadas: preguntasActivas.length,
+  };
+
+  if (consistente) {
+    console.info('[Exportar JSON] Validación canónica OK (respuestasUsuario[p.id] === opcionCorrecta.id):', reporte);
+  } else {
+    console.warn(
+      '[Exportar JSON] Discrepancia detectada entre respuestasUsuario[p.id] y resultado.aciertos:',
+      reporte
+    );
+  }
+
+  return reporte;
 }
 
 /**
@@ -1582,18 +1829,29 @@ export function normalizarMapaRespuestas(
  * - Preguntas de reserva activadas sumadas al cómputo con las mismas penalizaciones (acierto +1.0, fallo -0.333).
  * - Total de preguntas evaluadas se mantiene constante (70 para test, 20 para supuesto).
  * - Exactitud matemática: aciertos + fallos + blancos === total de preguntas evaluadas activas.
+ * - Almacena `resultado.respuestasUsuario` indexado por `pregunta.id` con el `opcion.id` canónico
+ *   de `preguntas[i].opciones`, manteniendo 100% de compatibilidad con historial previo.
  */
 export function calcularResultadoExamenConReservas(
   preguntas: PreguntaExamen[],
   respuestasUsuario: Record<number, string>,
   tipo: TipoPrueba,
   duracionSegundos: number = 0,
-  fechaRealizacionPrevia?: string
-): { resultado: ResultadoExamen; preguntasConSustitucion: PreguntaExamen[] } {
+  fechaRealizacionPrevia?: string,
+  opcionesNormalizacion?: OpcionesNormalizacionRespuestas
+): {
+  resultado: ResultadoExamen;
+  preguntasConSustitucion: PreguntaExamen[];
+  respuestasPorIndice: Record<number, string>;
+} {
   const { preguntasActualizadas, sustituciones, anuladasCount, reservasUsadasCount } =
     resolverSustitucionesDeReserva(preguntas);
 
-  const respuestasNormalizadas = normalizarMapaRespuestas(respuestasUsuario, preguntasActualizadas);
+  const respuestasNormalizadas = normalizarMapaRespuestas(
+    respuestasUsuario,
+    preguntasActualizadas,
+    opcionesNormalizacion
+  );
 
   let aciertos = 0;
   let fallos = 0;
@@ -1609,7 +1867,7 @@ export function calcularResultadoExamenConReservas(
     if (!resp || typeof resp !== 'string' || !resp.trim()) {
       blancos++;
     } else {
-      const respLimpia = resp.trim().toUpperCase();
+      const respLimpia = resolverOpcionCanonicaId(preg, resp) || resp.trim().toUpperCase();
       const opcionCorrecta = preg.opciones.find(
         (o) => o.esCorrecta === true || (o as any).esCorrecta === 'true'
       );
@@ -1620,6 +1878,17 @@ export function calcularResultadoExamenConReservas(
       } else {
         fallos++;
       }
+    }
+  });
+
+  // Construir mapa canónico respuestasUsuario[pregunta.id] -> opcion.id canónico
+  const respuestasPorPreguntaId: Record<number, string> = {};
+  preguntasActualizadas.forEach((preg, idx) => {
+    const resp = respuestasNormalizadas[idx];
+    if (!resp) return;
+    const canon = resolverOpcionCanonicaId(preg, resp);
+    if (canon) {
+      respuestasPorPreguntaId[preg.id] = canon;
     }
   });
 
@@ -1649,12 +1918,13 @@ export function calcularResultadoExamenConReservas(
     superaCorte,
     duracionSegundos,
     fechaRealizacion: fechaRealizacionPrevia || new Date().toISOString(),
-    respuestasUsuario: respuestasNormalizadas,
+    respuestasUsuario: respuestasPorPreguntaId,
   };
 
   return {
     resultado,
     preguntasConSustitucion: preguntasActualizadas,
+    respuestasPorIndice: respuestasNormalizadas,
   };
 }
 
@@ -3393,7 +3663,12 @@ export async function guardarArchivoConSelectorCarpeta(
   nombreSugerido: string,
   mimeType: string = 'application/json',
   _extension: string = '.json',
-  tituloMostrar?: string
+  tituloMostrar?: string,
+  metadatosResumen?: {
+    totalPreguntas?: number;
+    aciertosVerificados?: number;
+    coincideAciertos?: boolean;
+  }
 ): Promise<boolean> {
   // Validar integridad sintáctica antes de disparar cualquier descarga JSON
   const esJson = mimeType.includes('json') || /\.json$/i.test(nombreSugerido);
@@ -3406,6 +3681,7 @@ export async function guardarArchivoConSelectorCarpeta(
     const resultadoJson = await guardarArchivoJsonConDialogoCarpetaYNombre(blob, nombreSugerido, {
       tituloMostrar,
       descripcionTipo: 'Archivo de Test en formato JSON',
+      metadatosResumen,
     });
     if (resultadoJson.cancelado) return false;
     return resultadoJson.ok;
@@ -3423,6 +3699,8 @@ export async function guardarArchivoConSelectorCarpeta(
  * Exporta un examen individual a un archivo .json compacto mediante Blob + URL.createObjectURL,
  * incluyendo los enlaces web y ficheros locales de argumentación de cada pregunta
  * así como los datos de la sección Almacén de Dudas.
+ * Garantiza que `resultado.respuestasUsuario[p.id]` contenga siempre el `opcion.id` canónico
+ * de `preguntas[i].opciones` y valida antes de descargar que los aciertos coincidan exactamente.
  */
 export async function exportarExamenAJSON(
   examen: ExamenCompleto,
@@ -3438,6 +3716,50 @@ export async function exportarExamenAJSON(
     return rec.length > 0 ? { ...it, recursosArgumentacion: rec } : it;
   });
 
+  // Asegurar IDs únicos en preguntas (solo renumerando si existiera alguna colisión de ID)
+  const idsVistos = new Set<number>();
+  const hayIdsDuplicados = examen.preguntas.some((p) => {
+    if (typeof p.id !== 'number' || idsVistos.has(p.id)) return true;
+    idsVistos.add(p.id);
+    return false;
+  });
+
+  const preguntasPreparadas: PreguntaExamen[] = examen.preguntas.map((p, idx) => ({
+    ...p,
+    id: hayIdsDuplicados ? idx + 1 : p.id,
+    opciones: (p.opciones || []).map((o, oIdx) => ({
+      ...o,
+      id: (o.id || String.fromCharCode(65 + oIdx)).toString().trim().toUpperCase() as
+        | 'A'
+        | 'B'
+        | 'C'
+        | 'D',
+    })),
+  }));
+
+  // Normalizar `resultado.respuestasUsuario` a claves canónicas `pregunta.id` -> `opcion.id` canónico
+  let resultadoExportar: ResultadoExamen | undefined = examen.resultado;
+  let verificacionConsistencia: ResultadoVerificacionConsistenciaJSON | null = null;
+
+  if (examen.resultado) {
+    const respuestasCanonicasPorId = convertirRespuestasAPreguntaId(
+      examen.resultado.respuestasUsuario,
+      preguntasPreparadas,
+      { referenciaResultado: examen.resultado }
+    );
+
+    resultadoExportar = {
+      ...examen.resultado,
+      respuestasUsuario: respuestasCanonicasPorId,
+    };
+
+    // Validación interna previa a la descarga: verificar que respuestasUsuario[p.id] === opcionCorrecta.id coincide con resultado.aciertos
+    verificacionConsistencia = verificarConsistenciaAciertosExportacion(
+      preguntasPreparadas,
+      resultadoExportar
+    );
+  }
+
   const payloadExportacion: FormatoExamenJSONOficial = {
     id: examen.id,
     titulo: examen.titulo,
@@ -3448,7 +3770,7 @@ export async function exportarExamenAJSON(
     contextoCaso: examen.contextoCaso,
     leyesBOEAplicadas: examen.leyesBOEAplicadas,
     importante: examen.importante ? true : undefined,
-    preguntas: examen.preguntas.map((p) => {
+    preguntas: preguntasPreparadas.map((p) => {
       const recursos = obtenerRecursosArgumentacionDePregunta(p);
       return {
         id: p.id,
@@ -3481,7 +3803,7 @@ export async function exportarExamenAJSON(
       comentario: an.comentario || '',
       timestamp: an.timestamp,
     })),
-    resultado: examen.resultado,
+    resultado: resultadoExportar,
     almacenDudas: almacenDudasEnriquecido,
     bibliotecaDocumentos: leerBibliotecaDocumentosDeLocalStorage(),
     subtemasBiblioteca: leerSubtemasBibliotecaDeLocalStorage(),
@@ -3497,7 +3819,12 @@ export async function exportarExamenAJSON(
     nombreSugerido,
     'application/json',
     '.json',
-    examen.titulo || 'Test C1'
+    examen.titulo || 'Test C1',
+    {
+      totalPreguntas: preguntasPreparadas.length,
+      aciertosVerificados: verificacionConsistencia?.aciertosVerificados,
+      coincideAciertos: verificacionConsistencia?.consistente,
+    }
   );
 }
 

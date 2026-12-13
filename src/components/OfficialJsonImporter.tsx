@@ -2867,7 +2867,11 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
       {editorRespuestas && (() => {
         const intentoRef = editorRespuestas.intentoReferencia;
         const respuestasUsuarioNorm = intentoRef?.resultado?.respuestasUsuario
-          ? normalizarMapaRespuestas(intentoRef.resultado.respuestasUsuario, editorRespuestas.preguntasEditadas)
+          ? normalizarMapaRespuestas(
+              intentoRef.resultado.respuestasUsuario,
+              editorRespuestas.preguntasEditadas,
+              { referenciaResultado: intentoRef.resultado }
+            )
           : null;
 
         const recalculoVivo =
@@ -2877,7 +2881,8 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                 respuestasUsuarioNorm,
                 editorRespuestas.examenOriginal.tipo,
                 intentoRef.resultado.duracionSegundos || 0,
-                intentoRef.resultado.fechaRealizacion || intentoRef.fecha
+                intentoRef.resultado.fechaRealizacion || intentoRef.fecha,
+                { formatoClavesEntrada: 'indice' }
               ).resultado
             : null;
 

@@ -62,6 +62,7 @@ import {
   leerSubtemasBibliotecaDeLocalStorage,
   guardarSubtemasBibliotecaEnLocalStorage,
   calcularResultadoExamenConReservas,
+  normalizarMapaRespuestas,
   validarOpcionesIncompletasExamen,
 } from './utils/jsonExamHelper';
 import {
@@ -241,18 +242,19 @@ export default function App() {
     respuestas: Record<number, string>
   ) => {
     if (!Array.isArray(preguntas) || !respuestas) return;
-    registrarRespuestasEnControlFalladas(preguntas, respuestas);
+    const respuestasPorIndice = normalizarMapaRespuestas(respuestas, preguntas);
+    registrarRespuestasEnControlFalladas(preguntas, respuestasPorIndice);
 
     const clavesAcertadas = new Set<string>();
     const clavesFalladas = new Set<string>();
 
     preguntas.forEach((p, idx) => {
-      const resp = respuestas[idx];
+      const resp = respuestasPorIndice[idx];
       if (!resp) return;
-      const corr = p.opciones?.find((o) => o.esCorrecta)?.id;
+      const corr = p.opciones?.find((o) => o.esCorrecta)?.id?.toString().trim().toUpperCase();
       const clave = normalizarClavePregunta(p.enunciado);
       if (!clave) return;
-      if (resp === corr) {
+      if (corr && resp === corr) {
         clavesAcertadas.add(clave);
       } else {
         clavesFalladas.add(clave);
@@ -561,7 +563,9 @@ export default function App() {
   };
 
   const handleVerJustificacionPregunta = (pregunta: PreguntaExamen) => {
-    const sol = pregunta.opciones.find((o) => o.esCorrecta)?.id || 'A';
+    const sol = (pregunta.opciones.find((o) => o.esCorrecta)?.id || 'A').toString().trim().toUpperCase();
+    const idPreg = typeof pregunta.id === 'number' ? pregunta.id : 1;
+    const preguntaNormalizada: PreguntaExamen = { ...pregunta, id: idPreg };
     const dummyExam: ExamenCompleto = {
       id: `JUSTIF-${Date.now()}`,
       titulo: `Revisión: ${pregunta.enunciado.slice(0, 50)}...`,
@@ -571,7 +575,7 @@ export default function App() {
       fecha: new Date().toISOString().split('T')[0],
       tematicas: ['procedimiento_administrativo'],
       leyesBOEAplicadas: pregunta.leyesRelacionadas || (pregunta.justificacionLegal?.norma ? [pregunta.justificacionLegal.norma] : []),
-      preguntas: [pregunta],
+      preguntas: [preguntaNormalizada],
       resultado: {
         puntuacionDirecta: 1,
         puntuacionTransformada: 100,
@@ -581,7 +585,7 @@ export default function App() {
         aciertos: 1,
         fallos: 0,
         blancos: 0,
-        respuestasUsuario: { 0: sol },
+        respuestasUsuario: { [idPreg]: sol },
         fechaRealizacion: new Date().toISOString(),
       },
     };
@@ -1342,12 +1346,17 @@ export default function App() {
 
       if (item.resultado) {
         const respuestasPrevias = item.resultado.respuestasUsuario || {};
-        const { resultado: nuevoResultado, preguntasConSustitucion } = calcularResultadoExamenConReservas(
+        const {
+          resultado: nuevoResultado,
+          preguntasConSustitucion,
+          respuestasPorIndice,
+        } = calcularResultadoExamenConReservas(
           preguntasSincronizadas,
           respuestasPrevias,
           item.tipo,
           item.resultado.duracionSegundos,
-          item.resultado.fechaRealizacion
+          item.resultado.fechaRealizacion,
+          { referenciaResultado: item.resultado }
         );
         intentosRecalculados++;
         ultimoResultadoRecalculado = {
@@ -1356,7 +1365,7 @@ export default function App() {
           aciertos: nuevoResultado.aciertos,
           fallos: nuevoResultado.fallos,
         };
-        registrarRespuestasEnControlFalladas(preguntasConSustitucion, respuestasPrevias);
+        registrarRespuestasEnControlFalladas(preguntasConSustitucion, respuestasPorIndice);
         return {
           ...item,
           preguntas: preguntasConSustitucion,
@@ -1383,7 +1392,8 @@ export default function App() {
           respuestasPrevias,
           examenSeleccionadoParaTest.tipo,
           examenSeleccionadoParaTest.resultado.duracionSegundos,
-          examenSeleccionadoParaTest.resultado.fechaRealizacion
+          examenSeleccionadoParaTest.resultado.fechaRealizacion,
+          { referenciaResultado: examenSeleccionadoParaTest.resultado }
         );
         setExamenSeleccionadoParaTest({
           ...examenSeleccionadoParaTest,
