@@ -19,6 +19,7 @@ import {
   TIPOS_NORMA_LEGISLACION,
 } from '../constants/legislacionYTemarioData';
 import { obtenerEstructuraParaLey } from '../constants/estructuraLeyesBOE';
+import { obtenerUrlBOEParaNorma } from '../utils/boeUrlHelper';
 
 interface SeccionLegislacionYTemarioProps {
   bancoExamenes: ExamenCompleto[];
@@ -100,6 +101,36 @@ function getAmbitoLabel(ambito: ConvocatoriaAmbito): string {
   return 'AGE · CAM';
 }
 
+interface ChipArticuloBOE {
+  label: string;
+  numero: string;
+}
+
+/**
+ * Convierte cadenas como "Arts. 3-14, 16, 21-25, 30-33, 35" o "13, 14, 21, 24"
+ * en chips clicables con el número de artículo inicial para construir enlaces #a<num> al BOE.
+ */
+function extraerChipsArticulosBOE(texto?: string, maxChips = 18): ChipArticuloBOE[] {
+  if (!texto) return [];
+  const resultados: ChipArticuloBOE[] = [];
+  const vistos = new Set<string>();
+  const regex = /\b(\d{1,3})\s*(?:[-–a]\s*(\d{1,3}))?\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(texto)) !== null && resultados.length < maxChips) {
+    const inicio = match[1];
+    const fin = match[2];
+    // Ignorar años de 4 dígitos (no coinciden con {1,3}) o duplicados
+    const clave = fin ? `${inicio}-${fin}` : inicio;
+    if (vistos.has(clave)) continue;
+    vistos.add(clave);
+    resultados.push({
+      label: fin ? `Arts. ${inicio}–${fin}` : `Art. ${inicio}`,
+      numero: inicio,
+    });
+  }
+  return resultados;
+}
+
 export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProps> = ({
   bancoExamenes,
   historialPruebas,
@@ -134,6 +165,13 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
   const [bloquesColapsados, setBloquesColapsados] = useState<Record<string, boolean>>({});
   const [temaEditandoNotaId, setTemaEditandoNotaId] = useState<string | null>(null);
   const [temaExpandidoTestsId, setTemaExpandidoTestsId] = useState<string | null>(null);
+
+  // Quick-Reference Sidebar de Artículos BOE para el tema o norma seleccionada
+  const [mostrarSidebarBOE, setMostrarSidebarBOE] = useState<boolean>(true);
+  const [temaSeleccionadoSidebarId, setTemaSeleccionadoSidebarId] = useState<string | null>('age_b1_t1');
+  const [normaSeleccionadaSidebarId, setNormaSeleccionadaSidebarId] = useState<string | null>('ley-39-2015');
+  const [leySaltoRapidoId, setLeySaltoRapidoId] = useState<string>('');
+  const [numeroArticuloSalto, setNumeroArticuloSalto] = useState<string>('');
 
   // Modales: Añadir/Editar norma, Ficha de Norma, Vincular Tests
   const [mostrarModalNorma, setMostrarModalNorma] = useState<boolean>(false);
@@ -579,6 +617,86 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
     return obtenerEstructuraParaLey(normaDetalle.codigoBOE, `${normaDetalle.sigla} ${normaDetalle.titulo}`);
   }, [normaDetalle]);
 
+  // Tema activo en el panel lateral de Referencia Rápida BOE
+  const temasDeOposicionActiva = useMemo(
+    () => TEMARIOS_OFICIALES_C1.filter((t) => t.oposicion === oposicionTemario),
+    [oposicionTemario]
+  );
+
+  const temaActivoSidebar = useMemo<TemaTemarioOficialItem | null>(() => {
+    const porId = temasDeOposicionActiva.find((t) => t.id === temaSeleccionadoSidebarId);
+    if (porId) return porId;
+    for (const bl of bloquesTemarioFiltrados) {
+      if (bl.temasVisibles.length > 0) return bl.temasVisibles[0];
+    }
+    return temasDeOposicionActiva[0] || null;
+  }, [temasDeOposicionActiva, temaSeleccionadoSidebarId, bloquesTemarioFiltrados]);
+
+  // Norma activa en el panel lateral cuando se está en la pestaña de Legislación
+  const normaActivaSidebar = useMemo<NormaLegislacionItem | null>(() => {
+    const enLista = normasFiltradas.find((n) => n.id === normaSeleccionadaSidebarId);
+    if (enLista) return enLista;
+    const enCatalogo = catalogoNormasCompleto.find((n) => n.id === normaSeleccionadaSidebarId);
+    if (enCatalogo) return enCatalogo;
+    return normasFiltradas[0] || catalogoNormasCompleto[0] || null;
+  }, [normasFiltradas, catalogoNormasCompleto, normaSeleccionadaSidebarId]);
+
+  // Normas a mostrar en el panel lateral (las del tema seleccionado o la norma seleccionada)
+  const normasParaSidebar = useMemo<NormaLegislacionItem[]>(() => {
+    if (subTab === 'temarios') {
+      if (!temaActivoSidebar) return [];
+      return temaActivoSidebar.leyesIds
+        .map((id) => mapaNormasPorId.get(id))
+        .filter((n): n is NormaLegislacionItem => !!n);
+    }
+    return normaActivaSidebar ? [normaActivaSidebar] : [];
+  }, [subTab, temaActivoSidebar, mapaNormasPorId, normaActivaSidebar]);
+
+  // Artículos concretos citados en los tests vinculados al tema/norma seleccionada
+  const articulosDeTestsVinculados = useMemo<
+    { etiqueta: string; norma: string; articulo: string; urlBOE: string }[]
+  >(() => {
+    const examenesFuente: ExamenCompleto[] =
+      subTab === 'temarios' && temaActivoSidebar
+        ? (examenesPorTemaId.get(temaActivoSidebar.id) || []).map((it) => it.examen)
+        : subTab === 'legislacion' && normaActivaSidebar
+        ? examenesPorNormaId.get(normaActivaSidebar.id) || []
+        : [];
+
+    const vistos = new Set<string>();
+    const lista: { etiqueta: string; norma: string; articulo: string; urlBOE: string }[] = [];
+
+    for (const ex of examenesFuente) {
+      for (const preg of ex.preguntas || []) {
+        const ref = preg.justificacionLegal;
+        if (!ref?.articulo) continue;
+        const artMatch = ref.articulo.match(/\b(\d{1,3}(?:\s*(?:bis|ter|quater))?)\b/i);
+        if (!artMatch) continue;
+        const normaRef = (ref.norma || '').trim();
+        if (!normaRef) continue;
+        const artLimpio = `Art. ${artMatch[1]}`;
+        const clave = `${normalizarSimple(normaRef)}|${artMatch[1].toLowerCase()}`;
+        if (vistos.has(clave)) continue;
+        vistos.add(clave);
+        const url = obtenerUrlBOEParaNorma(normaRef, artLimpio, ref.urlBOE);
+        lista.push({
+          etiqueta: `${artLimpio} · ${normaRef.length > 22 ? `${normaRef.slice(0, 22)}…` : normaRef}`,
+          norma: normaRef,
+          articulo: artLimpio,
+          urlBOE: url,
+        });
+        if (lista.length >= 14) return lista;
+      }
+    }
+    return lista;
+  }, [subTab, temaActivoSidebar, normaActivaSidebar, examenesPorTemaId, examenesPorNormaId]);
+
+  const normaParaSaltoRapido = useMemo<NormaLegislacionItem | null>(() => {
+    if (normasParaSidebar.length === 0) return null;
+    const encontrada = normasParaSidebar.find((n) => n.id === leySaltoRapidoId);
+    return encontrada || normasParaSidebar[0];
+  }, [normasParaSidebar, leySaltoRapidoId]);
+
   return (
     <div className="space-y-5">
       {/* CABECERA EJECUTIVA + SELECTOR DE PESTAÑAS + KPIS VISUALES */}
@@ -634,6 +752,20 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                 </span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setMostrarSidebarBOE((v) => !v)}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                mostrarSidebarBOE
+                  ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50'
+              }`}
+              title="Mostrar u ocultar el panel lateral de acceso rápido a artículos del BOE"
+            >
+              <i className="fa-solid fa-table-columns text-[11px]"></i>
+              <span>Referencia BOE</span>
+            </button>
 
             <button
               type="button"
@@ -788,6 +920,15 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
         </div>
       </section>
 
+      {/* CONTENIDO PRINCIPAL + SIDEBAR LATERAL DE REFERENCIA RÁPIDA DE ARTÍCULOS BOE */}
+      <div
+        className={
+          mostrarSidebarBOE
+            ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_355px] gap-5 items-start'
+            : 'block'
+        }
+      >
+        <div className="min-w-0">
       {/* ===================================================================== */}
       {/* SUB-PESTAÑA 1: BASE DE DATOS DE LEGISLACIÓN OFICIAL (BOE)              */}
       {/* ===================================================================== */}
@@ -986,12 +1127,18 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
               </div>
             </div>
           ) : vistaLegislacion === 'tarjetas' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div
+              className={`grid grid-cols-1 md:grid-cols-2 ${
+                mostrarSidebarBOE ? '2xl:grid-cols-3' : 'xl:grid-cols-3'
+              } gap-4`}
+            >
               {normasFiltradas.map((norma) => {
                 const testsVinc = examenesPorNormaId.get(norma.id) || [];
                 const media = obtenerMediaNorma(norma.id);
                 const notaUsr = notasNormas[norma.id];
                 const esFav = !!notaUsr?.favorito;
+                const esSeleccionadaSidebar =
+                  mostrarSidebarBOE && normaActivaSidebar?.id === norma.id;
                 const tieneEstructura = !!obtenerEstructuraParaLey(
                   norma.codigoBOE,
                   `${norma.sigla} ${norma.titulo}`
@@ -1000,7 +1147,12 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                 return (
                   <article
                     key={norma.id}
-                    className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-600 p-4 shadow-2xs transition-all flex flex-col justify-between gap-3.5"
+                    onClick={() => setNormaSeleccionadaSidebarId(norma.id)}
+                    className={`bg-white dark:bg-slate-800 rounded-2xl border p-4 shadow-2xs transition-all flex flex-col justify-between gap-3.5 cursor-pointer ${
+                      esSeleccionadaSidebar
+                        ? 'border-indigo-500 dark:border-indigo-400 ring-2 ring-indigo-500/15'
+                        : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-600'
+                    }`}
                   >
                     <div className="space-y-2.5">
                       {/* Fila superior: Sigla, Ámbito, Favorito */}
@@ -1523,15 +1675,28 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                           const testsTema = examenesPorTemaId.get(tema.id) || [];
                           const expandidoTests = temaExpandidoTestsId === tema.id;
                           const editandoNota = temaEditandoNotaId === tema.id;
+                          const esTemaSeleccionado =
+                            mostrarSidebarBOE && temaActivoSidebar?.id === tema.id;
 
                           return (
                             <div
                               key={tema.id}
-                              className="p-4 sm:px-5 space-y-2.5 hover:bg-slate-50/50 dark:hover:bg-slate-800/70 transition-colors"
+                              onClick={() => setTemaSeleccionadoSidebarId(tema.id)}
+                              className={`p-4 sm:px-5 space-y-2.5 transition-colors cursor-pointer ${
+                                esTemaSeleccionado
+                                  ? 'bg-indigo-50/55 dark:bg-indigo-950/30'
+                                  : 'hover:bg-slate-50/50 dark:hover:bg-slate-800/70'
+                              }`}
                             >
                               <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                                 <div className="flex items-start gap-3 flex-1 min-w-0">
-                                  <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-black font-mono text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 tabular-nums">
+                                  <span
+                                    className={`w-8 h-8 rounded-lg border text-xs font-black font-mono flex items-center justify-center shrink-0 tabular-nums ${
+                                      esTemaSeleccionado
+                                        ? 'bg-indigo-600 border-indigo-600 text-white'
+                                        : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
                                     T{tema.numeroTema}
                                   </span>
                                   <div className="space-y-1 min-w-0 flex-1">
@@ -1775,6 +1940,298 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
           </div>
         </div>
       )}
+        </div>
+
+        {/* =================================================================== */}
+        {/* SIDEBAR DE REFERENCIA RÁPIDA: ENLACES DIRECTOS A ARTÍCULOS DEL BOE  */}
+        {/* =================================================================== */}
+        {mostrarSidebarBOE && (
+          <aside className="xl:sticky xl:top-24 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs overflow-hidden flex flex-col">
+            {/* Cabecera del Sidebar */}
+            <div className="px-4 py-3.5 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-700 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-950/80 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <i className="fa-solid fa-landmark text-xs"></i>
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white truncate">
+                      Referencia Rápida BOE
+                    </h3>
+                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                      {subTab === 'temarios'
+                        ? `Artículos directos · Temario C1 ${oposicionTemario}`
+                        : 'Artículos directos · Norma seleccionada'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMostrarSidebarBOE(false)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  title="Ocultar panel de referencia rápida"
+                >
+                  <i className="fa-solid fa-xmark text-xs"></i>
+                </button>
+              </div>
+
+              {/* Selector rápido del Tema o Norma enfocada */}
+              {subTab === 'temarios' && temaActivoSidebar ? (
+                <div className="space-y-1.5">
+                  <select
+                    value={temaActivoSidebar.id}
+                    onChange={(e) => setTemaSeleccionadoSidebarId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11.5px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                    aria-label="Seleccionar tema para ver artículos BOE"
+                  >
+                    {temasDeOposicionActiva.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        T{t.numeroTema} ({t.bloqueNumero}) — {t.titulo.slice(0, 56)}
+                        {t.titulo.length > 56 ? '…' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 leading-snug">
+                    Tema {temaActivoSidebar.numeroTema}: {temaActivoSidebar.titulo}
+                  </div>
+                </div>
+              ) : subTab === 'legislacion' && normaActivaSidebar ? (
+                <div className="space-y-1.5">
+                  <select
+                    value={normaActivaSidebar.id}
+                    onChange={(e) => setNormaSeleccionadaSidebarId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11.5px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                    aria-label="Seleccionar norma para ver artículos BOE"
+                  >
+                    {catalogoNormasCompleto.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.sigla} — {n.titulo.slice(0, 48)}
+                        {n.titulo.length > 48 ? '…' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 leading-snug">
+                    {normaActivaSidebar.titulo}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Salto Directo a un Artículo Concreto en el BOE */}
+            {normaParaSaltoRapido && (
+              <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-700/80 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300 block">
+                  Ir directamente a un artículo en el BOE
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {normasParaSidebar.length > 1 && (
+                    <select
+                      value={normaParaSaltoRapido.id}
+                      onChange={(e) => setLeySaltoRapidoId(e.target.value)}
+                      className="max-w-[130px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
+                    >
+                      {normasParaSidebar.map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.sigla}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="text"
+                    value={numeroArticuloSalto}
+                    onChange={(e) => setNumeroArticuloSalto(e.target.value)}
+                    placeholder="Nº art. (ej. 21)"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                  />
+                  <a
+                    href={obtenerUrlBOEParaNorma(
+                      normaParaSaltoRapido.sigla,
+                      numeroArticuloSalto.trim() ? `Art. ${numeroArticuloSalto.trim()}` : '',
+                      normaParaSaltoRapido.urlBOE
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0 inline-flex items-center gap-1 transition-colors"
+                    title="Abrir el artículo directamente en www.boe.es"
+                  >
+                    <span>Abrir</span>
+                    <i className="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {/* Cuerpo scrollable con los artículos BOE por ley del tema */}
+            <div className="p-4 space-y-4 max-h-[68vh] overflow-y-auto">
+              {normasParaSidebar.length === 0 ? (
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-dashed border-slate-200 dark:border-slate-700 p-4 text-center space-y-2">
+                  <i className="fa-solid fa-laptop-code text-xl text-slate-400"></i>
+                  <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Tema técnico / Ofimática sin articulado BOE directo
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Este tema corresponde a materias informáticas o de ofimática. Selecciona cualquier tema jurídico para consultar sus artículos consolidados en el BOE.
+                  </p>
+                </div>
+              ) : (
+                normasParaSidebar.map((norma) => {
+                  const estructura = obtenerEstructuraParaLey(
+                    norma.codigoBOE,
+                    `${norma.sigla} ${norma.titulo}`
+                  );
+                  const chipsImprescindibles = extraerChipsArticulosBOE(
+                    norma.articulosImprescindibles,
+                    16
+                  );
+
+                  return (
+                    <div
+                      key={norma.id}
+                      className="rounded-xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/80 p-3 space-y-2.5"
+                    >
+                      {/* Cabecera de la ley */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <span>{norma.sigla}</span>
+                          </div>
+                          {norma.codigoBOE && (
+                            <span className="font-mono text-[10px] text-slate-400 block">
+                              {norma.codigoBOE}
+                            </span>
+                          )}
+                        </div>
+                        <a
+                          href={norma.urlBOE}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white text-[10px] font-bold shrink-0 inline-flex items-center gap-1"
+                          title={`Abrir texto consolidado completo de ${norma.sigla} en el BOE`}
+                        >
+                          <span>Texto BOE</span>
+                          <i className="fa-solid fa-arrow-up-right-from-square text-[8px]"></i>
+                        </a>
+                      </div>
+
+                      {/* Artículos Imprescindibles con enlace directo #a<num> */}
+                      {chipsImprescindibles.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                            Artículos clave del tema
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {chipsImprescindibles.map((chip) => (
+                              <a
+                                key={`${norma.id}-${chip.label}`}
+                                href={obtenerUrlBOEParaNorma(
+                                  norma.sigla,
+                                  `Art. ${chip.numero}`,
+                                  norma.urlBOE
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10.5px] font-mono font-bold transition-colors tabular-nums"
+                                title={`Ir directamente a ${chip.label} de ${norma.sigla} en www.boe.es`}
+                              >
+                                <span>{chip.label}</span>
+                                <i className="fa-solid fa-arrow-up-right-from-square text-[8px] opacity-70"></i>
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Bloques / Títulos estructurados de la norma con enlaces a sus artículos */}
+                      {estructura && estructura.aspectos.length > 0 && (
+                        <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                            Acceso por Títulos y Capítulos
+                          </span>
+                          <div className="space-y-1.5">
+                            {estructura.aspectos.slice(0, 8).map((asp) => {
+                              const artsBloque = extraerChipsArticulosBOE(asp.articulosClave, 5);
+                              const primerArt = artsBloque[0]?.numero;
+                              return (
+                                <div
+                                  key={asp.id}
+                                  className="rounded-lg bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 p-2 space-y-1"
+                                >
+                                  <a
+                                    href={
+                                      primerArt
+                                        ? obtenerUrlBOEParaNorma(
+                                            norma.sigla,
+                                            `Art. ${primerArt}`,
+                                            norma.urlBOE
+                                          )
+                                        : norma.urlBOE
+                                    }
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[11px] font-bold text-slate-800 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 leading-snug flex items-start justify-between gap-1.5"
+                                  >
+                                    <span>{asp.etiquetaCorta}</span>
+                                    <i className="fa-solid fa-arrow-up-right-from-square text-[9px] text-slate-400 shrink-0 mt-0.5"></i>
+                                  </a>
+                                  {artsBloque.length > 0 && (
+                                    <div className="flex flex-wrap gap-1 pt-0.5">
+                                      {artsBloque.map((ch) => (
+                                        <a
+                                          key={`${asp.id}-${ch.numero}`}
+                                          href={obtenerUrlBOEParaNorma(
+                                            norma.sigla,
+                                            `Art. ${ch.numero}`,
+                                            norma.urlBOE
+                                          )}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/80 hover:bg-indigo-600 hover:text-white text-slate-700 dark:text-slate-200 text-[10px] font-mono font-semibold transition-colors tabular-nums"
+                                        >
+                                          {ch.label}
+                                        </a>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+
+              {/* Artículos reales preguntados en los tests vinculados */}
+              {articulosDeTestsVinculados.length > 0 && (
+                <div className="rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/70 p-3 space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                    <i className="fa-solid fa-bullseye text-[10px]"></i>
+                    <span>Artículos preguntados en tus tests ({articulosDeTestsVinculados.length})</span>
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {articulosDeTestsVinculados.map((item, idx) => (
+                      <a
+                        key={`${item.etiqueta}-${idx}`}
+                        href={item.urlBOE}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 hover:bg-emerald-600 hover:text-white text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 text-[10.5px] font-semibold transition-colors"
+                        title={`Abrir ${item.articulo} (${item.norma}) en el BOE`}
+                      >
+                        <span>{item.etiqueta}</span>
+                        <i className="fa-solid fa-arrow-up-right-from-square text-[8px] opacity-70"></i>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
 
       {/* ===================================================================== */}
       {/* MODAL 1: AÑADIR / EDITAR LEGISLACIÓN ADICIONAL CON ENLACE BOE         */}
