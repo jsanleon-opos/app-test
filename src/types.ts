@@ -228,7 +228,6 @@ export interface ExamenCompleto {
   tematicas: TematicaNormativaId[];
   contextoCaso?: string; // Solo para supuestos prácticos: relato de hechos administrativos
   leyesBOEAplicadas: string[];
-  temasVinculados?: string[]; // IDs de temas oficiales C1 AGE / C1 CAM vinculados al examen
   testsIncluidos?: string[]; // Títulos específicos de los tests/supuestos que integran la prueba (ej. en Simulacro Oficial)
   preguntas: PreguntaExamen[];
   resultado?: ResultadoExamen;
@@ -288,7 +287,6 @@ export interface FormatoExamenJSONOficial {
   tematicas?: string[];
   fuenteOficial?: string;
   leyesBOEAplicadas?: string[];
-  temasVinculados?: string[];
   importante?: boolean;
   preguntas: {
     id: number;
@@ -339,63 +337,4 @@ export interface FormatoExamenJSONOficial {
   subtemasBiblioteca?: string[];
   recursosArgumentacionPorPregunta?: Record<string, RecursoArgumentacionPregunta[]>;
 }
-
-export type TipoNormaLegislacion =
-  | 'Constitución'
-  | 'Estatuto'
-  | 'Ley Orgánica'
-  | 'Ley'
-  | 'Real Decreto Legislativo'
-  | 'Real Decreto'
-  | 'Ley Autonómica CAM'
-  | 'Decreto CAM'
-  | 'Orden / Resolución'
-  | 'Normativa UE'
-  | 'Convenio / Reglamento'
-  | 'Otra';
-
-export interface NormaLegislacionItem {
-  id: string;
-  sigla: string;
-  titulo: string;
-  tipoNorma: TipoNormaLegislacion;
-  ambito: ConvocatoriaAmbito;
-  bloqueTematico: string;
-  codigoBOE?: string;
-  urlBOE: string;
-  fechaNorma?: string;
-  resumenClave?: string;
-  articulosImprescindibles?: string;
-  palabrasClaveMatch?: string[];
-  esPersonalizada?: boolean;
-  fechaCreacion?: string;
-}
-
-export type EstadoEstudioTema = 'pendiente' | 'en_estudio' | 'dominado';
-
-export interface TemaTemarioOficialItem {
-  id: string;
-  oposicion: 'AGE' | 'CAM';
-  bloqueId: string;
-  bloqueNumero: string;
-  bloqueNombre: string;
-  numeroTema: number;
-  titulo: string;
-  descripcionBreve?: string;
-  leyesIds: string[];
-  palabrasClaveMatch?: string[];
-}
-
-export interface ProgresoTemaUsuario {
-  estado: EstadoEstudioTema;
-  notas?: string;
-  ultimaRevisionISO?: string;
-  favorito?: boolean;
-}
-
-export interface NotasNormaUsuario {
-  favorito?: boolean;
-  notas?: string;
-}
-
 

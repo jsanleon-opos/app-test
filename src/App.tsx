@@ -6,12 +6,8 @@ import {
   ItemAlmacenDuda,
   PreguntaExamen,
   DocumentoBibliotecaItem,
-  NormaLegislacionItem,
-  ProgresoTemaUsuario,
-  NotasNormaUsuario,
 } from './types';
 import { AITestGenerator } from './components/AITestGenerator';
-import { SeccionLegislacionYTemario } from './components/SeccionLegislacionYTemario';
 import { SeccionSimulacroOficial } from './components/SeccionSimulacroOficial';
 import { OfficialJsonImporter } from './components/OfficialJsonImporter';
 import { GraficoEvolucionPT } from './components/GraficoEvolucionPT';
@@ -83,18 +79,7 @@ import {
 import { EXAMENES_PRECARGADOS_OFICIALES } from './constants/boeData';
 
 export default function App() {
-  type TabAppId =
-    | 'legislacion_temario'
-    | 'visor_examen'
-    | 'test_falladas'
-    | 'simulacro_oficial'
-    | 'importar_json'
-    | 'historial'
-    | 'analisis'
-    | 'almacen_dudas';
-  const [tabActiva, setTabActiva] = useState<TabAppId>('legislacion_temario');
-  const [tabAnteriorAlVisor, setTabAnteriorAlVisor] = useState<Exclude<TabAppId, 'visor_examen'>>('legislacion_temario');
-  const [hayExamenEnCursoVisor, setHayExamenEnCursoVisor] = useState<boolean>(false);
+  const [tabActiva, setTabActiva] = useState<'generador' | 'test_falladas' | 'simulacro_oficial' | 'importar_json' | 'historial' | 'analisis' | 'almacen_dudas'>('generador');
   const [categoriaFalladasPreseleccionada, setCategoriaFalladasPreseleccionada] = useState<CategoriaTemarioId | null>(null);
   const [versionFalladasApp, setVersionFalladasApp] = useState<number>(0);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
@@ -165,17 +150,6 @@ export default function App() {
     leerSubtemasBibliotecaDeLocalStorage()
   );
 
-  // BASE DE DATOS 4: Legislación adicional personalizada, Progreso de Temario (AGE/CAM) y Notas de Normas
-  const [legislacionPersonalizada, setLegislacionPersonalizada] = useState<NormaLegislacionItem[]>(() =>
-    leerDatoPersistenteSincrono<NormaLegislacionItem[]>('c1_legislacion_personalizada', [])
-  );
-  const [progresoTemario, setProgresoTemario] = useState<Record<string, ProgresoTemaUsuario>>(() =>
-    leerDatoPersistenteSincrono<Record<string, ProgresoTemaUsuario>>('c1_progreso_temario_usuario', {})
-  );
-  const [notasNormas, setNotasNormas] = useState<Record<string, NotasNormaUsuario>>(() =>
-    leerDatoPersistenteSincrono<Record<string, NotasNormaUsuario>>('c1_notas_normas_usuario', {})
-  );
-
   const [examenSeleccionadoParaTest, setExamenSeleccionadoParaTest] = useState<ExamenCompleto | null>(null);
   const [examenAEliminar, setExamenAEliminar] = useState<{ id: string; titulo: string; tipo: 'banco' | 'historial' } | null>(null);
   const [mostrarModalBackup, setMostrarModalBackup] = useState<boolean>(false);
@@ -220,7 +194,7 @@ export default function App() {
   // Si se cambia a una pestaña sin visor de preguntas activo, desactivar Modo Lectura automáticamente
   useEffect(() => {
     if (
-      tabActiva !== 'visor_examen' &&
+      tabActiva !== 'generador' &&
       tabActiva !== 'test_falladas' &&
       tabActiva !== 'simulacro_oficial' &&
       modoLecturaActivo
@@ -512,8 +486,7 @@ export default function App() {
         resultado: undefined,
       };
       setExamenSeleccionadoParaTest(intento1);
-      if (tabActiva !== 'visor_examen') setTabAnteriorAlVisor(tabActiva);
-      setTabActiva('visor_examen');
+      setTabActiva('generador');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       mostrarToast(`¡Iniciando test "${normalizado.titulo}"!`, 'exito');
     }
@@ -521,8 +494,7 @@ export default function App() {
 
   const handleRevisarExamenRealizado = (item: ExamenCompleto) => {
     setExamenSeleccionadoParaTest(item);
-    if (tabActiva !== 'visor_examen') setTabAnteriorAlVisor(tabActiva);
-    setTabActiva('visor_examen');
+    setTabActiva('generador');
     setExamenRecuperarPregunta(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     mostrarToast(`Revisando prueba "${item.titulo}" con tus respuestas y desglose oficial.`, 'info');
@@ -553,8 +525,7 @@ export default function App() {
     };
 
     setExamenSeleccionadoParaTest(nuevoIntento);
-    if (tabActiva !== 'visor_examen') setTabAnteriorAlVisor(tabActiva);
-    setTabActiva('visor_examen');
+    setTabActiva('generador');
     setExamenRecuperarPregunta(null);
     mostrarToast(
       `¡Iniciando nuevo intento #${nuevoNumeroIntento} de "${tituloBase}"! Cada intento se guardará en tu historial y en los KPIs sin duplicar el banco de exámenes.`,
@@ -619,73 +590,8 @@ export default function App() {
       },
     };
     setExamenSeleccionadoParaTest(dummyExam);
-    if (tabActiva !== 'visor_examen') setTabAnteriorAlVisor(tabActiva);
-    setTabActiva('visor_examen');
+    setTabActiva('generador');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  // Handlers de Legislación Personalizada, Progreso de Temario y Notas de Normas
-  const handleGuardarNormaPersonalizada = (norma: NormaLegislacionItem) => {
-    setLegislacionPersonalizada((prev) => {
-      const existe = prev.some((n) => n.id === norma.id);
-      const next = existe ? prev.map((n) => (n.id === norma.id ? norma : n)) : [norma, ...prev];
-      guardarEnLocalStorageSeguro('c1_legislacion_personalizada', next);
-      return next;
-    });
-    mostrarToast(`Norma "${norma.sigla}" guardada con enlace al BOE`, 'exito');
-  };
-
-  const handleEliminarNormaPersonalizada = (normaId: string) => {
-    setLegislacionPersonalizada((prev) => {
-      const next = prev.filter((n) => n.id !== normaId);
-      guardarEnLocalStorageSeguro('c1_legislacion_personalizada', next);
-      return next;
-    });
-    mostrarToast('Norma personalizada eliminada', 'info');
-  };
-
-  const handleActualizarProgresoTema = (temaId: string, progreso: ProgresoTemaUsuario) => {
-    setProgresoTemario((prev) => {
-      const next = { ...prev, [temaId]: progreso };
-      guardarEnLocalStorageSeguro('c1_progreso_temario_usuario', next);
-      return next;
-    });
-  };
-
-  const handleActualizarNotaNorma = (normaId: string, nota: NotasNormaUsuario) => {
-    setNotasNormas((prev) => {
-      const next = { ...prev, [normaId]: nota };
-      guardarEnLocalStorageSeguro('c1_notas_normas_usuario', next);
-      return next;
-    });
-  };
-
-  const handleCambiarTemasExamen = (examenId: string, nuevosTemas: string[]) => {
-    let enBanco = false;
-    const updBanco = bancoExamenes.map((item) => {
-      if (item.id === examenId || item.testBaseId === examenId) {
-        enBanco = true;
-        return { ...item, temasVinculados: nuevosTemas };
-      }
-      return item;
-    });
-    if (enBanco) {
-      setBancoExamenes(updBanco);
-      guardarEnLocalStorageSeguro('c1_banco_examenes', updBanco);
-    }
-
-    let enHist = false;
-    const updHist = historialPruebas.map((item) => {
-      if (item.id === examenId || item.testBaseId === examenId) {
-        enHist = true;
-        return { ...item, temasVinculados: nuevosTemas };
-      }
-      return item;
-    });
-    if (enHist) {
-      setHistorialPruebas(updHist);
-      guardarEnLocalStorageSeguro('c1_historial_pruebas', updHist);
-    }
   };
 
   const aplicarResultadoRestauracion = (
@@ -703,15 +609,6 @@ export default function App() {
     }
     if (Array.isArray(res.subtemasBiblioteca)) {
       setSubtemasBiblioteca(res.subtemasBiblioteca);
-    }
-    if (Array.isArray(res.legislacionPersonalizada)) {
-      setLegislacionPersonalizada(res.legislacionPersonalizada);
-    }
-    if (res.progresoTemarioUsuario && typeof res.progresoTemarioUsuario === 'object') {
-      setProgresoTemario(res.progresoTemarioUsuario);
-    }
-    if (res.notasNormasUsuario && typeof res.notasNormasUsuario === 'object') {
-      setNotasNormas(res.notasNormasUsuario);
     }
     if (Array.isArray(res.examenesEliminadosIds)) {
       setExamenesEliminadosIds(res.examenesEliminadosIds);
@@ -2125,16 +2022,15 @@ export default function App() {
           <nav className="w-full grid grid-cols-2 sm:grid-cols-4 lg:flex lg:items-center lg:justify-between gap-1.5 bg-indigo-100/75 dark:bg-slate-800 p-1.5 rounded-2xl border-2 border-indigo-200/90 dark:border-slate-700 shadow-inner">
             <button
               type="button"
-              onClick={() => setTabActiva('legislacion_temario')}
+              onClick={() => setTabActiva('generador')}
               className={`lg:flex-1 py-2 px-3 sm:px-4 rounded-xl text-xs sm:text-[13px] font-bold transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
-                tabActiva === 'legislacion_temario'
+                tabActiva === 'generador'
                   ? 'bg-white dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-xs border border-slate-200/80 dark:border-slate-600 font-black'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-750'
               }`}
-              title="Base de datos de legislación oficial BOE (C1 AGE y C1 CAM) y temarios oficiales divididos por bloques"
             >
-              <i className="fa-solid fa-scale-balanced text-indigo-500 text-xs"></i>
-              <span>Legislación y Temario</span>
+              <i className="fa-solid fa-wand-magic-sparkles text-amber-500 text-xs"></i>
+              <span>Generador IA</span>
             </button>
 
             <button
@@ -2252,76 +2148,28 @@ export default function App() {
             : 'flex-1 w-full max-w-[1920px] mx-auto p-3 sm:p-5 lg:p-6 space-y-6'
         }
       >
-        {/* BANNER DISCRETO SI HAY UN TEST EN CURSO Y EL USUARIO CONSULTA OTRA PESTAÑA */}
-        {hayExamenEnCursoVisor && tabActiva !== 'visor_examen' && !modoLecturaActivo && (
-          <div className="bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-indigo-800 dark:text-indigo-200">
-              <i className="fa-solid fa-file-pen text-indigo-600 dark:text-indigo-400"></i>
-              <span>Tienes un test o revisión abierto en el visor de exámenes.</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setTabActiva('visor_examen')}
-              className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5"
-            >
-              <i className="fa-solid fa-arrow-right-to-bracket text-[11px]"></i>
-              <span>Volver al Examen</span>
-            </button>
-          </div>
-        )}
-
-        {/* TAB 1: LEGISLACIÓN OFICIAL (BOE) Y TEMARIOS C1 AGE / C1 CAM */}
-        {tabActiva === 'legislacion_temario' && (
-          <div className="space-y-5">
-            {!modoLecturaActivo && (
-              <ProgresoTematicoDiarioWidget
-                historialPruebas={historialPruebas}
-                almacenDudas={almacenDudas}
-                onIrATestFalladas={(catId) => {
-                  if (catId) setCategoriaFalladasPreseleccionada(catId);
-                  setTabActiva('test_falladas');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-              />
-            )}
-            <SeccionLegislacionYTemario
-              bancoExamenes={bancoExamenes}
-              historialPruebas={historialPruebas}
-              legislacionPersonalizada={legislacionPersonalizada}
-              progresoTemario={progresoTemario}
-              notasNormas={notasNormas}
-              onGuardarNormaPersonalizada={handleGuardarNormaPersonalizada}
-              onEliminarNormaPersonalizada={handleEliminarNormaPersonalizada}
-              onActualizarProgresoTema={handleActualizarProgresoTema}
-              onActualizarNotaNorma={handleActualizarNotaNorma}
-              onCambiarLeyesExamen={handleCambiarLeyesExamen}
-              onCambiarTemasExamen={handleCambiarTemasExamen}
-              onLanzarExamen={iniciarExamenDesdeOtraSeccion}
-              onIrABancoExamenes={() => {
-                setTabActiva('importar_json');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            />
-          </div>
-        )}
-
-        {/* VISOR / EJECUTOR DEDICADO DE EXÁMENES (solo activo al realizar o revisar una prueba; sin Generador IA) */}
+        {/* TAB 1: DASHBOARD PRINCIPAL (PROGRESO TEMÁTICO DIARIO + GENERADOR IA) */}
         <div
           className={
-            tabActiva === 'visor_examen'
+            tabActiva === 'generador'
               ? modoLecturaActivo
                 ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
                 : 'block'
               : 'hidden'
           }
         >
+          {!modoLecturaActivo && (
+            <ProgresoTematicoDiarioWidget
+              historialPruebas={historialPruebas}
+              almacenDudas={almacenDudas}
+              onIrATestFalladas={(catId) => {
+                if (catId) setCategoriaFalladasPreseleccionada(catId);
+                setTabActiva('test_falladas');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          )}
           <AITestGenerator
-            soloVisorExamen={true}
-            onExamenActivoCambiado={(activo) => setHayExamenEnCursoVisor(activo)}
-            onCerrarVisorExamen={() => {
-              setHayExamenEnCursoVisor(false);
-              setTabActiva(tabAnteriorAlVisor || 'legislacion_temario');
-            }}
             onExamenGuardado={handleExamenGuardado}
             examenParaCargar={examenSeleccionadoParaTest}
             onLimpiarExamenCargado={() => setExamenSeleccionadoParaTest(null)}
@@ -2892,11 +2740,11 @@ export default function App() {
                       <span>Ir al Banco de Exámenes</span>
                     </button>
                     <button
-                      onClick={() => setTabActiva('legislacion_temario')}
+                      onClick={() => setTabActiva('generador')}
                       className="py-2 px-4 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
                     >
-                      <i className="fa-solid fa-scale-balanced text-indigo-500 text-xs"></i>
-                      <span>Legislación y Temario</span>
+                      <i className="fa-solid fa-wand-magic-sparkles text-amber-500 text-xs"></i>
+                      <span>Generar con IA</span>
                     </button>
                   </div>
                 </div>
@@ -3589,7 +3437,7 @@ export default function App() {
           <SeccionAnaliticaKPIs
             examenes={historialPruebas}
             onCargarExamen={iniciarExamenDesdeOtraSeccion}
-            onIrAGenerador={() => setTabActiva('importar_json')}
+            onIrAGenerador={() => setTabActiva('generador')}
           />
         )}
 

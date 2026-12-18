@@ -13,9 +13,6 @@ import {
   ItemAlmacenDuda,
   RecursoArgumentacionPregunta,
   DocumentoBibliotecaItem,
-  NormaLegislacionItem,
-  ProgresoTemaUsuario,
-  NotasNormaUsuario,
 } from '../types';
 import {
   esNormaGenerica,
@@ -1056,9 +1053,6 @@ export function validarYConvertirJSON(
     contextoCaso: contextoCasoLimpio,
     tematicas: obj.tematicas || ['procedimiento_administrativo'],
     leyesBOEAplicadas: leyesBOEAplicadasFinal,
-    temasVinculados: Array.isArray(obj.temasVinculados)
-      ? obj.temasVinculados.map((t: any) => String(t)).filter(Boolean)
-      : undefined,
     testsIncluidos: Array.isArray(obj.testsIncluidos) ? obj.testsIncluidos : undefined,
     preguntas: preguntasActualizadas,
     anotaciones,
@@ -3829,10 +3823,6 @@ export async function exportarExamenAJSON(
     descripcion: (examen as any).descripcion || '',
     contextoCaso: examen.contextoCaso,
     leyesBOEAplicadas: examen.leyesBOEAplicadas,
-    temasVinculados:
-      Array.isArray(examen.temasVinculados) && examen.temasVinculados.length > 0
-        ? examen.temasVinculados
-        : undefined,
     importante: examen.importante ? true : undefined,
     preguntas: preguntasPreparadas.map((p) => {
       const recursos = obtenerRecursosArgumentacionDePregunta(p);
@@ -3991,9 +3981,6 @@ export interface CopiaSeguridadIntegral {
   historialPreguntasRecientes: string[];
   testsDescargadosPDF: any[];
   sesionExamenActiva?: any;
-  legislacionPersonalizada?: NormaLegislacionItem[];
-  progresoTemarioUsuario?: Record<string, ProgresoTemaUsuario>;
-  notasNormasUsuario?: Record<string, NotasNormaUsuario>;
   clavesAdicionalesLocalStorage?: Record<string, string>;
   configuracion: {
     darkMode?: boolean;
@@ -4295,18 +4282,6 @@ export async function exportarCopiaSeguridadAvanzada(
   );
   const testsDescargadosPDF = leerDatoPersistenteSincrono<any[]>('c1_tests_descargados_pdf', []);
   const sesionExamenActiva = leerDatoPersistenteSincrono<any>('c1_active_exam_session', null);
-  const legislacionPersonalizadaActual = leerDatoPersistenteSincrono<NormaLegislacionItem[]>(
-    'c1_legislacion_personalizada',
-    []
-  );
-  const progresoTemarioActual = leerDatoPersistenteSincrono<Record<string, ProgresoTemaUsuario>>(
-    'c1_progreso_temario_usuario',
-    {}
-  );
-  const notasNormasActual = leerDatoPersistenteSincrono<Record<string, NotasNormaUsuario>>(
-    'c1_notas_normas_usuario',
-    {}
-  );
 
   if (modalidad === 'completa') {
     bancoAExportar = bancoConsolidadoCompleto;
@@ -4439,16 +4414,6 @@ export async function exportarCopiaSeguridadAvanzada(
     historialPreguntasRecientes: recientesAExportar,
     testsDescargadosPDF: pdfsAExportar,
     sesionExamenActiva: sesionActivaAExportar,
-    legislacionPersonalizada:
-      modalidad === 'seleccion_examenes'
-        ? []
-        : Array.isArray(legislacionPersonalizadaActual)
-        ? legislacionPersonalizadaActual
-        : [],
-    progresoTemarioUsuario:
-      modalidad === 'seleccion_examenes' ? {} : progresoTemarioActual || {},
-    notasNormasUsuario:
-      modalidad === 'seleccion_examenes' ? {} : notasNormasActual || {},
     configuracion:
       modalidad === 'seleccion_examenes'
         ? {}
@@ -4745,9 +4710,6 @@ export interface ResultadoRestauracionCopia {
   anotacionesRestauradas: number;
   recursosRestaurados: number;
   preguntasBancoTotales: number;
-  legislacionPersonalizada?: NormaLegislacionItem[];
-  progresoTemarioUsuario?: Record<string, ProgresoTemaUsuario>;
-  notasNormasUsuario?: Record<string, NotasNormaUsuario>;
 }
 
 /**
@@ -5045,51 +5007,6 @@ export function restaurarCopiaSeguridadCompleta(
     0
   );
 
-  // 12b. Restaurar Legislación Personalizada, Progreso de Temario y Notas de Normas
-  let legislacionPersonalizadaRestaurada = leerDatoPersistenteSincrono<NormaLegislacionItem[]>(
-    'c1_legislacion_personalizada',
-    []
-  );
-  if (Array.isArray(parsed.legislacionPersonalizada)) {
-    if (modo === 'reemplazar' && modalidadDetectada !== 'seleccion_examenes') {
-      legislacionPersonalizadaRestaurada = parsed.legislacionPersonalizada;
-    } else {
-      const mapaLeg = new Map<string, NormaLegislacionItem>();
-      (Array.isArray(legislacionPersonalizadaRestaurada) ? legislacionPersonalizadaRestaurada : []).forEach((n) => {
-        if (n && n.id) mapaLeg.set(n.id, n);
-      });
-      parsed.legislacionPersonalizada.forEach((n: NormaLegislacionItem) => {
-        if (n && n.id) mapaLeg.set(n.id, n);
-      });
-      legislacionPersonalizadaRestaurada = Array.from(mapaLeg.values());
-    }
-    guardarEnLocalStorageSeguro('c1_legislacion_personalizada', legislacionPersonalizadaRestaurada);
-  }
-
-  let progresoTemarioRestaurado = leerDatoPersistenteSincrono<Record<string, ProgresoTemaUsuario>>(
-    'c1_progreso_temario_usuario',
-    {}
-  );
-  if (parsed.progresoTemarioUsuario && typeof parsed.progresoTemarioUsuario === 'object') {
-    progresoTemarioRestaurado =
-      modo === 'reemplazar' && modalidadDetectada !== 'seleccion_examenes'
-        ? { ...parsed.progresoTemarioUsuario }
-        : { ...(progresoTemarioRestaurado || {}), ...parsed.progresoTemarioUsuario };
-    guardarEnLocalStorageSeguro('c1_progreso_temario_usuario', progresoTemarioRestaurado);
-  }
-
-  let notasNormasRestauradas = leerDatoPersistenteSincrono<Record<string, NotasNormaUsuario>>(
-    'c1_notas_normas_usuario',
-    {}
-  );
-  if (parsed.notasNormasUsuario && typeof parsed.notasNormasUsuario === 'object') {
-    notasNormasRestauradas =
-      modo === 'reemplazar' && modalidadDetectada !== 'seleccion_examenes'
-        ? { ...parsed.notasNormasUsuario }
-        : { ...(notasNormasRestauradas || {}), ...parsed.notasNormasUsuario };
-    guardarEnLocalStorageSeguro('c1_notas_normas_usuario', notasNormasRestauradas);
-  }
-
   return {
     modalidadDetectada,
     bancoExamenes,
@@ -5104,9 +5021,6 @@ export function restaurarCopiaSeguridadCompleta(
     anotacionesRestauradas: anotacionesCount,
     recursosRestaurados: recursosCount,
     preguntasBancoTotales,
-    legislacionPersonalizada: legislacionPersonalizadaRestaurada,
-    progresoTemarioUsuario: progresoTemarioRestaurado,
-    notasNormasUsuario: notasNormasRestauradas,
   };
 }
 

@@ -27,9 +27,6 @@ export const CLAVES_PRINCIPALES_IDB = [
   'c1_historial_preguntas_recientes',
   'c1_tests_descargados_pdf',
   'c1_active_exam_session',
-  'c1_legislacion_personalizada',
-  'c1_progreso_temario_usuario',
-  'c1_notas_normas_usuario',
 ] as const;
 
 const SET_CLAVES_PESADAS_IDB = new Set<string>(CLAVES_PRINCIPALES_IDB as readonly string[]);
