@@ -1741,7 +1741,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
             ¡No tienes preguntas falladas registradas en este momento!
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
-            A medida que realices tests en el Generador IA o en el Banco de Exámenes, cualquier pregunta que falles se recopilará automáticamente aquí clasificada por ley y por bloque temático.
+            A medida que realices tests desde Legislación y Temario, el Banco de Exámenes o el Simulacro Oficial, cualquier pregunta que falles se recopilará automáticamente aquí clasificada por ley y por bloque temático.
           </p>
           <div className="pt-2 flex items-center justify-center gap-3">
             <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer bg-slate-100 dark:bg-slate-700/70 px-3.5 py-2 rounded-xl">
