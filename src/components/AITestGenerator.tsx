@@ -84,6 +84,9 @@ interface AITestGeneratorProps {
   onCambiarTamanoModoLectura?: (tamano: 'grande' | 'muy_grande' | 'extra') => void;
   isDarkMode?: boolean;
   onToggleDarkMode?: () => void;
+  soloVisorExamen?: boolean;
+  onExamenActivoCambiado?: (activo: boolean) => void;
+  onCerrarVisorExamen?: () => void;
 }
 
 export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
@@ -102,6 +105,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
   onCambiarTamanoModoLectura,
   isDarkMode = false,
   onToggleDarkMode,
+  soloVisorExamen = false,
+  onExamenActivoCambiado,
+  onCerrarVisorExamen,
 }) => {
   // Configuration State
   const [tipoPrueba, setTipoPrueba] = useState<TipoPrueba>('unitario');
@@ -292,6 +298,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
         setTipoComparativaC1('test_70');
       }
     }
+    if (onExamenActivoCambiado) {
+      onExamenActivoCambiado(!!examenActivo);
+    }
   }, [examenActivo?.id, examenActivo?.tipo]);
 
   // Load annotations from active exam or persistent storage
@@ -412,6 +421,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     setAnotaciones([]);
     setGenerationError(null);
     if (onLimpiarExamenCargado) onLimpiarExamenCargado();
+    if (onCerrarVisorExamen) onCerrarVisorExamen();
     if (mensaje) mostrarAviso(mensaje, 'info');
   };
 
@@ -1345,7 +1355,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       }
     >
       {/* Sello de Garantía y Fuente Oficial Exclusiva BOE (en configuración; durante el test se integra en el cuadro único superior) */}
-      {!examenActivo && (
+      {!soloVisorExamen && !examenActivo && (
         <div className="bg-white dark:bg-slate-800 border-2 border-indigo-100 dark:border-indigo-900/60 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400 flex items-center justify-center text-lg shrink-0 shadow-2xs">
@@ -1419,7 +1429,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       )}
 
       {/* CONFIGURATOR VIEW (WHEN NO ACTIVE EXAM) */}
-      {!examenActivo && (
+      {!soloVisorExamen && !examenActivo && (
         <div className="space-y-6">
           <div className="bg-white dark:bg-slate-900 border-2 border-indigo-300 dark:border-indigo-800 rounded-2xl p-6 shadow-md space-y-5">
             <div className="border-b-2 border-indigo-100 dark:border-slate-700 pb-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
@@ -2222,11 +2232,12 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
             onClick={() => {
               setExamenActivo(null);
               void eliminarDeIndexedDB('c1_active_exam_session');
+              if (onCerrarVisorExamen) onCerrarVisorExamen();
             }}
             className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
           >
             <i className="fa-solid fa-arrow-left mr-2"></i>
-            Volver a la Configuración
+            Volver
           </button>
         </div>
       )}

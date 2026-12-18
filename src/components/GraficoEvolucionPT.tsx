@@ -642,7 +642,7 @@ export const GraficoEvolucionPT: React.FC<GraficoEvolucionPTProps> = ({
                   Sin pruebas evaluadas con los filtros seleccionados
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Realiza tus primeros simulacros en el Generador IA o importa exámenes resueltos para visualizar la curva de evolución cronológica de tu Puntuación Transformada (PT).
+                  Realiza tus primeros tests en el Banco de Exámenes o Simulacro Oficial para visualizar la curva de evolución cronológica de tu Puntuación Transformada (PT).
                 </p>
               </div>
 
