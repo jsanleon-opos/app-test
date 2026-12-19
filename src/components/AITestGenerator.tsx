@@ -56,6 +56,7 @@ import {
   formatearTiempoMarcapasos,
   guardarPreferenciaModoMarcapasos,
   leerPreferenciaModoMarcapasos,
+  TIEMPO_LECTURA_PREVIA_SUPUESTO_SEG,
   UMBRAL_FRENO_SUPUESTO_SEG,
 } from '../utils/marcapasosHelper';
 import {
@@ -203,6 +204,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
   const [isTimerPaused, setIsTimerPaused] = useState<boolean>(false);
   const [modoMarcapasos, setModoMarcapasos] = useState<boolean>(() => leerPreferenciaModoMarcapasos());
   const [tiemposPorPregunta, setTiemposPorPregunta] = useState<Record<number, number>>({});
+  const [segundosLecturaSupuestoRestantes, setSegundosLecturaSupuestoRestantes] = useState<number>(0);
+  const segundosLecturaSupuestoRef = useRef<number>(0);
+  segundosLecturaSupuestoRef.current = segundosLecturaSupuestoRestantes;
   const [avisoRapidoPreguntaId, setAvisoRapidoPreguntaId] = useState<number | null>(null);
   const [mostrarModalAjustarTiempo, setMostrarModalAjustarTiempo] = useState<boolean>(false);
   const [inputMinutosPersonalizados, setInputMinutosPersonalizados] = useState<string>('');
@@ -260,6 +264,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
   const [mostrarModalRenombrar, setMostrarModalRenombrar] = useState(false);
   const [nuevoTituloExamen, setNuevoTituloExamen] = useState('');
   const [mostrarCasoModoLectura, setMostrarCasoModoLectura] = useState(false);
+  const [mostrarCasoVistaNormal, setMostrarCasoVistaNormal] = useState(true);
 
   const [historialPreguntasRecientes, setHistorialPreguntasRecientes] = useState<string[]>(() =>
     leerDatoPersistenteSincrono<string[]>('c1_historial_preguntas_recientes', [])
@@ -351,6 +356,11 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
             if (s.tiemposPorPregunta && typeof s.tiemposPorPregunta === 'object') {
               setTiemposPorPregunta(s.tiemposPorPregunta);
             }
+            if (typeof s.segundosLecturaSupuestoRestantes === 'number') {
+              setSegundosLecturaSupuestoRestantes(Math.max(0, s.segundosLecturaSupuestoRestantes));
+            } else {
+              setSegundosLecturaSupuestoRestantes(0);
+            }
             if (typeof s.modoMarcapasos === 'boolean') {
               setModoMarcapasos(s.modoMarcapasos);
             }
@@ -383,6 +393,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
         tiempoRestanteSegundos,
         tiempoTranscurridoSegundos,
         tiemposPorPregunta,
+        segundosLecturaSupuestoRestantes,
         modoMarcapasos,
         anotaciones,
       };
@@ -397,6 +408,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     modoRealizacion,
     modoCorreccion,
     tiemposPorPregunta,
+    segundosLecturaSupuestoRestantes,
     modoMarcapasos,
     anotaciones,
   ]);
@@ -416,6 +428,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     setPreguntaActualIdx(0);
     setExamenFinalizado(false);
     setTiemposPorPregunta({});
+    setSegundosLecturaSupuestoRestantes(0);
     setAvisoRapidoPreguntaId(null);
     avisoTiempoAgotadoMostradoRef.current = false;
     setAnotaciones([]);
@@ -523,6 +536,12 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
           ? { ...normalizado.resultado.tiemposPorPregunta }
           : {}
       );
+      setSegundosLecturaSupuestoRestantes(
+        normalizado.tipo === 'supuesto' && !normalizado.resultado
+          ? TIEMPO_LECTURA_PREVIA_SUPUESTO_SEG
+          : 0
+      );
+      setMostrarCasoVistaNormal(true);
       setAvisoRapidoPreguntaId(null);
       avisoTiempoAgotadoMostradoRef.current = false;
       setIsTimerPaused(false);
@@ -538,7 +557,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     setAvisoRapidoPreguntaId(null);
   }, [preguntaActualIdx, examenActivo?.id]);
 
-  // Cronómetro y Marcapasos unificado: acumula tiempo por pregunta (sin interrumpir ni evaluar al llegar a 00:00)
+  // Cronómetro y Marcapasos unificado: contempla 5 min de lectura previa en supuestos antes de contabilizar por pregunta
   useEffect(() => {
     if (examenActivo && !examenFinalizado && !isTimerPaused && modoMarcapasos) {
       timerRef.current = setInterval(() => {
@@ -556,12 +575,16 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
           return prev - 1;
         });
         setTiempoTranscurridoSegundos((prev) => prev + 1);
-        const currentQId = preguntaActualIdRef.current;
-        if (currentQId !== null && currentQId !== undefined) {
-          setTiemposPorPregunta((prev) => ({
-            ...prev,
-            [currentQId]: (prev[currentQId] || 0) + 1,
-          }));
+        if (segundosLecturaSupuestoRef.current > 0) {
+          setSegundosLecturaSupuestoRestantes((prev) => Math.max(0, prev - 1));
+        } else {
+          const currentQId = preguntaActualIdRef.current;
+          if (currentQId !== null && currentQId !== undefined) {
+            setTiemposPorPregunta((prev) => ({
+              ...prev,
+              [currentQId]: (prev[currentQId] || 0) + 1,
+            }));
+          }
         }
       }, 1000);
     }
@@ -1066,12 +1089,19 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       [preguntaActualIdx]: opcionIdCanon,
     });
 
+    // Si el usuario empieza a responder durante la fase de lectura previa del supuesto, finalizar lectura previa y pasar al ritmo por pregunta
+    const estabaEnLecturaPrevia = segundosLecturaSupuestoRef.current > 0;
+    if (estabaEnLecturaPrevia) {
+      setSegundosLecturaSupuestoRestantes(0);
+    }
+
     // Freno suave anti-precipitación en supuestos (<25s): micro-aviso no bloqueante junto a las opciones
     const segundosEnEstaPregunta = pregActualObj ? tiemposPorPregunta[pregActualObj.id] || 0 : 0;
     const disparaAvisoRapidoSupuesto =
       Boolean(
         modoMarcapasos &&
           examenActivo?.tipo === 'supuesto' &&
+          !estabaEnLecturaPrevia &&
           pregActualObj &&
           segundosEnEstaPregunta < UMBRAL_FRENO_SUPUESTO_SEG
       );
@@ -1142,6 +1172,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
     setTiempoRestanteSegundos(tiempoTotal);
     setTiempoTranscurridoSegundos(0);
     setTiemposPorPregunta({});
+    setSegundosLecturaSupuestoRestantes(
+      examenActivo?.tipo === 'supuesto' ? TIEMPO_LECTURA_PREVIA_SUPUESTO_SEG : 0
+    );
     setAvisoRapidoPreguntaId(null);
     avisoTiempoAgotadoMostradoRef.current = false;
     setIsTimerPaused(false);
@@ -2296,6 +2329,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                       tiempoObjetivoExactoPorPreguntaSegundos={
                         configMarcapasosActivo.tiempoObjetivoExactoPorPreguntaSegundos
                       }
+                      tiempoLecturaPreviaSegundos={configMarcapasosActivo.tiempoLecturaPreviaSegundos}
+                      segundosLecturaRestantes={segundosLecturaSupuestoRestantes}
+                      onFinalizarLecturaSupuesto={() => setSegundosLecturaSupuestoRestantes(0)}
                       preguntasRespondidas={Object.keys(respuestasUsuario).length}
                       pausado={isTimerPaused}
                       finalizado={examenFinalizado}
@@ -2606,6 +2642,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                 tiempoObjetivoExactoPorPreguntaSegundos={
                   configMarcapasosActivo.tiempoObjetivoExactoPorPreguntaSegundos
                 }
+                tiempoLecturaPreviaSegundos={configMarcapasosActivo.tiempoLecturaPreviaSegundos}
+                segundosLecturaRestantes={segundosLecturaSupuestoRestantes}
+                onFinalizarLecturaSupuesto={() => setSegundosLecturaSupuestoRestantes(0)}
                 preguntasRespondidas={Object.keys(respuestasUsuario).length}
                 pausado={isTimerPaused}
                 finalizado={examenFinalizado}
@@ -2864,19 +2903,26 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
           </div>
           )}
 
-          {/* Case Context for Practical Scenarios (with Subrayador & Anotaciones) */}
+          {/* Case Context for Practical Scenarios (with Subrayador & Anotaciones, ocultable en vista normal y modo lectura) */}
           {examenActivo.contextoCaso && (
             <div
               className={
                 modoLectura
                   ? 'shrink-0 bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700 rounded-2xl px-4 py-2.5 shadow-xs space-y-1.5'
-                  : 'bg-amber-50/95 dark:bg-amber-950/35 border-2 border-amber-300 dark:border-amber-700 rounded-2xl p-4 shadow-sm space-y-2'
+                  : mostrarCasoVistaNormal
+                  ? 'bg-amber-50/95 dark:bg-amber-950/35 border-2 border-amber-300 dark:border-amber-700 rounded-2xl p-4 shadow-sm space-y-2'
+                  : 'bg-amber-50/85 dark:bg-amber-950/25 border border-amber-300 dark:border-amber-700 rounded-xl px-3.5 py-2 shadow-2xs'
               }
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[10.5px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
                   <i className="fa-solid fa-scroll text-amber-600"></i>
                   Relato Fáctico del Supuesto Práctico
+                  {!modoLectura && !mostrarCasoVistaNormal && (
+                    <span className="text-[10px] font-medium normal-case tracking-normal text-amber-700/80 dark:text-amber-300/80">
+                      (oculto para centrar la pregunta)
+                    </span>
+                  )}
                 </span>
                 {modoLectura ? (
                   <button
@@ -2888,12 +2934,27 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                     <span>{mostrarCasoModoLectura ? 'Contraer relato del supuesto' : 'Desplegar relato del supuesto'}</span>
                   </button>
                 ) : (
-                  <span className="text-[9px] text-amber-700 dark:text-amber-400 font-mono font-bold">
-                    Ámbito: {examenActivo.ambito}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[9px] text-amber-700 dark:text-amber-400 font-mono font-bold hidden sm:inline">
+                      Ámbito: {examenActivo.ambito}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMostrarCasoVistaNormal((v) => !v)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-900 text-amber-950 dark:text-amber-100 border border-amber-300 dark:border-amber-700 text-[11px] font-bold cursor-pointer flex items-center gap-1.5 transition-colors"
+                      title={
+                        mostrarCasoVistaNormal
+                          ? 'Ocultar el texto del supuesto para ver la pregunta junto con la barra superior y el reloj'
+                          : 'Mostrar de nuevo el texto completo del supuesto práctico'
+                      }
+                    >
+                      <i className={`fa-solid ${mostrarCasoVistaNormal ? 'fa-eye-slash' : 'fa-eye'} text-[10px]`}></i>
+                      <span>{mostrarCasoVistaNormal ? 'Ocultar supuesto' : 'Mostrar supuesto'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
-              {(!modoLectura || mostrarCasoModoLectura) && (
+              {(modoLectura ? mostrarCasoModoLectura : mostrarCasoVistaNormal) && (
                 <div
                   className={
                     modoLectura
@@ -2904,7 +2965,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                             ? 'text-xs sm:text-sm'
                             : 'text-xs sm:text-[13px]'
                         } max-h-[20dvh] overflow-y-auto pr-1 text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line pt-1.5 border-t border-amber-200/70 dark:border-amber-800/60`
-                      : 'text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-normal whitespace-pre-line'
+                      : 'text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-normal whitespace-pre-line pt-1.5 border-t border-amber-200/70 dark:border-amber-800/60'
                   }
                 >
                   <AnnotatedPlainTextViewer
@@ -3156,9 +3217,31 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
             {/* Options List (altura invariable al responder; centradas y autoajustadas a ventana en Modo Lectura) */}
             {(() => {
               const estaRevelada = (modoCorreccion === 'paso_a_paso' && !!respuestaActual) || examenFinalizado;
+              const estaEnBlancoEvaluada =
+                examenFinalizado && !respuestaActual && !preguntaActual.esAnulada;
+              const opcionCorrectaActual = preguntaActual.opciones.find((o) => o.esCorrecta);
 
               return (
                 <>
+                  {/* Aviso claro en preguntas dejadas en blanco tras evaluar (supuestos y tests normales) */}
+                  {estaEnBlancoEvaluada && (
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/90 dark:border-amber-700/80 bg-amber-50/90 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 ${
+                        modoLectura ? 'px-3 py-1.5 text-xs max-w-3xl mx-auto w-full' : 'px-3.5 py-2 text-xs'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-bold">
+                        <i className="fa-regular fa-circle-question text-amber-600 dark:text-amber-400"></i>
+                        <span>Pregunta dejada en blanco (sin responder)</span>
+                      </div>
+                      {opcionCorrectaActual && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 font-mono font-black text-[11px]">
+                          Respuesta correcta: {opcionCorrectaActual.id})
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {/* Freno suave anti-precipitación en supuestos (<25s), no bloqueante */}
                   <AvisoFrenoRapidoSupuesto
                     visible={Boolean(
@@ -3193,10 +3276,18 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                             'border-emerald-300/85 dark:border-emerald-800/70 bg-emerald-50/45 dark:bg-emerald-950/20 text-slate-900 dark:text-slate-100';
                           badgeClass =
                             'bg-emerald-100/85 dark:bg-emerald-900/50 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200';
-                          rightIndicator = (
+                          rightIndicator = estaEnBlancoEvaluada ? (
+                            <span
+                              className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-bold flex items-center gap-1 whitespace-nowrap"
+                              title="Respuesta correcta (esta pregunta quedó en blanco sin responder)"
+                            >
+                              <i className="fa-solid fa-check text-[10px]"></i>
+                              <span>Correcta · En blanco</span>
+                            </span>
+                          ) : (
                             <span
                               className="h-6 w-6 rounded-full bg-emerald-100 dark:bg-emerald-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-600 dark:text-emerald-400 flex items-center justify-center"
-                              title="Respuesta acertada / correcta"
+                              title={isSelected ? 'Respuesta acertada' : 'Respuesta correcta'}
                             >
                               <i className="fa-solid fa-check text-xs"></i>
                             </span>
@@ -3264,7 +3355,15 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                               onEliminarAnotacion={handleEliminarAnotacion}
                             />
                           </div>
-                          <span className={modoLectura ? 'h-7 w-7 shrink-0 flex items-center justify-center' : 'h-6.5 w-6.5 shrink-0 mt-0.5 flex items-center justify-center'}>
+                          <span
+                            className={
+                              estaEnBlancoEvaluada && opc.esCorrecta
+                                ? 'shrink-0 mt-0.5 flex items-center justify-end'
+                                : modoLectura
+                                ? 'h-7 w-7 shrink-0 flex items-center justify-center'
+                                : 'h-6.5 w-6.5 shrink-0 mt-0.5 flex items-center justify-center'
+                            }
+                          >
                             {rightIndicator}
                           </span>
                         </div>

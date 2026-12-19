@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { AnotacionResaltado, ColorResaltador } from '../types';
+
+const VIEWPORT_MARGIN = 12;
 
 interface AnnotatedPlainTextViewerProps {
   text: string;
@@ -50,14 +52,21 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
   const containerRef = useRef<HTMLDivElement>(null);
   const floatingMenuRef = useRef<HTMLDivElement>(null);
   const balloonRef = useRef<HTMLDivElement>(null);
+  const selectionRectRef = useRef<{ top: number; bottom: number; left: number; width: number } | null>(null);
+  const draggingMenuRef = useRef<{ offsetX: number; offsetY: number } | null>(null);
+  const draggingBalloonRef = useRef<{ offsetX: number; offsetY: number } | null>(null);
 
-  // Floating Contextual Toolbar State
+  // Floating Contextual Toolbar State (top-left coordinates in viewport, clamped & draggable)
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [menuOpenSeq, setMenuOpenSeq] = useState<number>(0);
+  const [isDraggingMenu, setIsDraggingMenu] = useState<boolean>(false);
   const [selectedTextFragment, setSelectedTextFragment] = useState<string>('');
 
-  // Balloon / Popover Note State
+  // Balloon / Popover Note State (top-left coordinates in viewport, clamped & draggable)
   const [balloonAnotacion, setBalloonAnotacion] = useState<AnotacionResaltado | null>(null);
   const [balloonPos, setBalloonPos] = useState<{ top: number; left: number } | null>(null);
+  const [balloonOpenSeq, setBalloonOpenSeq] = useState<number>(0);
+  const [isDraggingBalloon, setIsDraggingBalloon] = useState<boolean>(false);
   const [isEditingNote, setIsEditingNote] = useState<boolean>(false);
   const [tempNoteText, setTempNoteText] = useState<string>('');
 
@@ -73,6 +82,7 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
   // Click-outside listener to close the balloon popover and floating menu
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
+      if (draggingMenuRef.current || draggingBalloonRef.current) return;
       const target = e.target as Node;
 
       // Close floating toolbar if click is outside
@@ -91,8 +101,141 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Recalcular posición exacta del menú flotante tras render para que NUNCA se corte en ningún borde
+  useLayoutEffect(() => {
+    if (!menuPos || !floatingMenuRef.current) return;
+    const menuRect = floatingMenuRef.current.getBoundingClientRect();
+    const selRect = selectionRectRef.current;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let desiredLeft = selRect
+      ? selRect.left + selRect.width / 2 - menuRect.width / 2
+      : menuPos.left;
+    let desiredTop = selRect ? selRect.top - menuRect.height - 10 : menuPos.top;
+
+    // Si arriba se saldría de la pantalla, colocarlo debajo de la selección
+    if (selRect && desiredTop < VIEWPORT_MARGIN) {
+      desiredTop = selRect.bottom + 10;
+    }
+
+    const clampedLeft = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(desiredLeft, vw - menuRect.width - VIEWPORT_MARGIN)
+    );
+    const clampedTop = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(desiredTop, vh - menuRect.height - VIEWPORT_MARGIN)
+    );
+
+    if (Math.abs(clampedLeft - menuPos.left) > 1 || Math.abs(clampedTop - menuPos.top) > 1) {
+      setMenuPos({ top: clampedTop, left: clampedLeft });
+    }
+  }, [menuOpenSeq]);
+
+  // Recalcular posición exacta del globo de nota para que nunca se salga de los bordes
+  useLayoutEffect(() => {
+    if (!balloonPos || !balloonRef.current) return;
+    const rect = balloonRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    const clampedLeft = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(balloonPos.left, vw - rect.width - VIEWPORT_MARGIN)
+    );
+    const clampedTop = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(balloonPos.top, vh - rect.height - VIEWPORT_MARGIN)
+    );
+
+    if (Math.abs(clampedLeft - balloonPos.left) > 1 || Math.abs(clampedTop - balloonPos.top) > 1) {
+      setBalloonPos({ top: clampedTop, left: clampedLeft });
+    }
+  }, [balloonOpenSeq]);
+
+  // Listeners globales de arrastre para mover libremente el cuadro de colores o el globo de nota
+  useEffect(() => {
+    if (!isDraggingMenu && !isDraggingBalloon) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+
+      if (draggingMenuRef.current && floatingMenuRef.current) {
+        const rect = floatingMenuRef.current.getBoundingClientRect();
+        const nextLeft = Math.max(
+          VIEWPORT_MARGIN,
+          Math.min(e.clientX - draggingMenuRef.current.offsetX, vw - rect.width - VIEWPORT_MARGIN)
+        );
+        const nextTop = Math.max(
+          VIEWPORT_MARGIN,
+          Math.min(e.clientY - draggingMenuRef.current.offsetY, vh - rect.height - VIEWPORT_MARGIN)
+        );
+        setMenuPos({ top: nextTop, left: nextLeft });
+      }
+
+      if (draggingBalloonRef.current && balloonRef.current) {
+        const rect = balloonRef.current.getBoundingClientRect();
+        const nextLeft = Math.max(
+          VIEWPORT_MARGIN,
+          Math.min(e.clientX - draggingBalloonRef.current.offsetX, vw - rect.width - VIEWPORT_MARGIN)
+        );
+        const nextTop = Math.max(
+          VIEWPORT_MARGIN,
+          Math.min(e.clientY - draggingBalloonRef.current.offsetY, vh - rect.height - VIEWPORT_MARGIN)
+        );
+        setBalloonPos({ top: nextTop, left: nextLeft });
+      }
+    };
+
+    const handlePointerUp = () => {
+      draggingMenuRef.current = null;
+      draggingBalloonRef.current = null;
+      setIsDraggingMenu(false);
+      setIsDraggingBalloon(false);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [isDraggingMenu, isDraggingBalloon]);
+
+  const iniciarArrastreMenu = (e: React.PointerEvent<HTMLElement>) => {
+    // No iniciar arrastre si el clic es directamente en un botón interno
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (!floatingMenuRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = floatingMenuRef.current.getBoundingClientRect();
+    draggingMenuRef.current = {
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+    };
+    setIsDraggingMenu(true);
+  };
+
+  const iniciarArrastreBalloon = (e: React.PointerEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (!balloonRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = balloonRef.current.getBoundingClientRect();
+    draggingBalloonRef.current = {
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+    };
+    setIsDraggingBalloon(true);
+  };
+
   // Handle Text Selection with cursor
   const handleMouseUp = () => {
+    if (draggingMenuRef.current || draggingBalloonRef.current) return;
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || !containerRef.current) {
       return;
@@ -113,14 +256,31 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
 
     const range = selection.getRangeAt(0);
     const rect = range.getBoundingClientRect();
+    selectionRectRef.current = {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      width: rect.width,
+    };
 
     setSelectedTextFragment(cleanSelected);
 
-    // Position floating menu right above the selection
+    // Estimación inicial segura (se ajusta al píxel exacto en useLayoutEffect)
+    const estimatedWidth = 340;
+    const estimatedHeight = 46;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const rawLeft = rect.left + rect.width / 2 - estimatedWidth / 2;
+    const rawTop = rect.top - estimatedHeight - 10;
+
     setMenuPos({
-      top: rect.top - 50,
-      left: Math.max(10, rect.left + rect.width / 2),
+      top: Math.max(
+        VIEWPORT_MARGIN,
+        Math.min(rawTop < VIEWPORT_MARGIN ? rect.bottom + 10 : rawTop, vh - estimatedHeight - VIEWPORT_MARGIN)
+      ),
+      left: Math.max(VIEWPORT_MARGIN, Math.min(rawLeft, vw - estimatedWidth - VIEWPORT_MARGIN)),
     });
+    setMenuOpenSeq((s) => s + 1);
   };
 
   // Apply highlighter color to selected text
@@ -161,9 +321,10 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
 
     setBalloonAnotacion(nuevaAnotacion);
     setBalloonPos({
-      top: menuPos.top + 45,
-      left: menuPos.left,
+      top: Math.max(VIEWPORT_MARGIN, menuPos.top + 48),
+      left: Math.max(VIEWPORT_MARGIN, menuPos.left),
     });
+    setBalloonOpenSeq((s) => s + 1);
     setTempNoteText('');
     setIsEditingNote(true);
     setMenuPos(null);
@@ -174,11 +335,17 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
   const abrirGloboNotaExistente = (e: React.MouseEvent, an: AnotacionResaltado) => {
     e.stopPropagation();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const estimatedWidth = 320;
+    const vw = window.innerWidth;
     setBalloonAnotacion(an);
     setBalloonPos({
       top: rect.bottom + 8,
-      left: Math.max(160, rect.left + rect.width / 2),
+      left: Math.max(
+        VIEWPORT_MARGIN,
+        Math.min(rect.left + rect.width / 2 - estimatedWidth / 2, vw - estimatedWidth - VIEWPORT_MARGIN)
+      ),
     });
+    setBalloonOpenSeq((s) => s + 1);
     setTempNoteText(an.comentario || '');
     setIsEditingNote(false); // Start in view mode so action buttons (delete, edit, color) are instantly visible
   };
@@ -328,19 +495,30 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
     <div ref={containerRef} onMouseUp={handleMouseUp} className={`relative select-text ${className}`}>
       {renderAnnotatedText()}
 
-      {/* 1. FLOATING CONTEXTUAL HIGHLIGHT MENU (APPEARS OVER SELECTED TEXT) */}
+      {/* 1. FLOATING CONTEXTUAL HIGHLIGHT MENU (CLAMPED TO VIEWPORT & DRAGGABLE) */}
       {menuPos && (
         <div
           ref={floatingMenuRef}
+          onPointerDown={iniciarArrastreMenu}
           style={{
             position: 'fixed',
             top: `${menuPos.top}px`,
             left: `${menuPos.left}px`,
-            transform: 'translateX(-50%)',
             zIndex: 9999,
+            maxWidth: 'calc(100vw - 24px)',
           }}
-          className="bg-slate-900/95 dark:bg-slate-800 text-white rounded-xl shadow-2xl p-1.5 flex items-center gap-1.5 border border-slate-700 backdrop-blur-md animate-in fade-in zoom-in-95 duration-150 select-none"
+          className={`bg-slate-900/95 dark:bg-slate-800 text-white rounded-xl shadow-2xl p-1.5 flex items-center flex-wrap gap-1.5 border border-slate-700 backdrop-blur-md select-none touch-none ${
+            isDraggingMenu ? 'cursor-grabbing ring-2 ring-indigo-400/60' : 'cursor-grab'
+          }`}
         >
+          {/* Drag Handle */}
+          <div
+            className="flex items-center justify-center px-1 text-slate-400 hover:text-slate-200 border-r border-slate-700/90 pr-1.5"
+            title="Arrastra para mover esta barra"
+          >
+            <i className="fa-solid fa-grip-vertical text-xs"></i>
+          </div>
+
           {/* Palette Colors */}
           <div className="flex items-center gap-1 px-1 border-r border-slate-700 pr-2">
             {(['amarillo', 'verde', 'rosa', 'azul'] as ColorResaltador[]).map((c) => (
@@ -348,7 +526,7 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
                 key={c}
                 type="button"
                 onClick={() => aplicarColorResaltado(c)}
-                className={`h-5 w-5 rounded-full transition-transform hover:scale-125 focus:outline-none focus:ring-2 ${COLOR_CLASSES[c].dot}`}
+                className={`h-5 w-5 rounded-full transition-transform hover:scale-125 focus:outline-none focus:ring-2 cursor-pointer ${COLOR_CLASSES[c].dot}`}
                 title={`Resaltar con ${COLOR_CLASSES[c].label}`}
               />
             ))}
@@ -358,7 +536,7 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
           <button
             type="button"
             onClick={abrirFormularioNota}
-            className="px-2.5 py-1 hover:bg-slate-700/80 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-slate-200 hover:text-white transition-colors"
+            className="px-2.5 py-1 hover:bg-slate-700/80 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-slate-200 hover:text-white transition-colors cursor-pointer"
             title="Añadir un comentario o nota a este texto"
           >
             <i className="fa-solid fa-note-sticky text-amber-400 text-[11px]"></i>
@@ -369,7 +547,7 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
           <button
             type="button"
             onClick={quitarResaltadoSeleccionado}
-            className="px-2.5 py-1 hover:bg-rose-900/60 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-rose-300 hover:text-white transition-colors"
+            className="px-2.5 py-1 hover:bg-rose-900/60 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-rose-300 hover:text-white transition-colors cursor-pointer"
             title="Borrar subrayado del texto seleccionado"
           >
             <i className="fa-solid fa-eraser text-rose-400 text-[11px]"></i>
@@ -380,7 +558,7 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
           <button
             type="button"
             onClick={() => setMenuPos(null)}
-            className="text-slate-400 hover:text-white p-1 rounded-md text-xs"
+            className="text-slate-400 hover:text-white p-1 rounded-md text-xs cursor-pointer"
             title="Cerrar menú"
           >
             <i className="fa-solid fa-xmark"></i>
@@ -388,7 +566,7 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
         </div>
       )}
 
-      {/* 2. BALLOON POPOVER (GLOBO FLOTANTE PARA VER, EDITAR Y BORRAR ANOTACIONES) */}
+      {/* 2. BALLOON POPOVER (GLOBO FLOTANTE MOVIBLE PARA VER, EDITAR Y BORRAR ANOTACIONES) */}
       {balloonAnotacion && balloonPos && (
         <div
           ref={balloonRef}
@@ -396,14 +574,23 @@ export const AnnotatedPlainTextViewer: React.FC<AnnotatedPlainTextViewerProps> =
             position: 'fixed',
             top: `${balloonPos.top}px`,
             left: `${balloonPos.left}px`,
-            transform: 'translateX(-50%)',
             zIndex: 10000,
+            maxWidth: 'calc(100vw - 24px)',
           }}
-          className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 rounded-2xl shadow-2xl p-4 w-72 sm:w-84 space-y-3 animate-in fade-in zoom-in-95 duration-150 text-left"
+          className={`bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 rounded-2xl shadow-2xl p-4 w-72 sm:w-84 space-y-3 text-left ${
+            isDraggingBalloon ? 'ring-2 ring-indigo-400/60' : ''
+          }`}
         >
-          {/* Balloon Header */}
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-2">
+          {/* Balloon Header (Draggable) */}
+          <div
+            onPointerDown={iniciarArrastreBalloon}
+            className={`flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-2 select-none touch-none ${
+              isDraggingBalloon ? 'cursor-grabbing' : 'cursor-grab'
+            }`}
+            title="Arrastra desde la cabecera para mover este cuadro"
+          >
             <div className="flex items-center gap-1.5">
+              <i className="fa-solid fa-grip-vertical text-slate-300 dark:text-slate-600 text-[10px]"></i>
               <span className={`h-2.5 w-2.5 rounded-full ${COLOR_CLASSES[balloonAnotacion.color].dot}`}></span>
               <span className="text-[10px] font-black uppercase text-slate-500 font-mono">
                 Subrayado · {balloonAnotacion.timestamp}

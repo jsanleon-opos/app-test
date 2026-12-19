@@ -147,6 +147,12 @@ interface BarraMarcapasosExamenProps {
   pausado: boolean;
   /** Si el examen ya está finalizado */
   finalizado: boolean;
+  /** Tiempo previo asignado para lectura del supuesto (300 s = 5 min) */
+  tiempoLecturaPreviaSegundos?: number;
+  /** Segundos restantes de la fase inicial de lectura del supuesto */
+  segundosLecturaRestantes?: number;
+  /** Acción para terminar la fase de lectura previa y empezar el ritmo de preguntas */
+  onFinalizarLecturaSupuesto?: () => void;
   /** Acción opcional de pausa/reanudar al pulsar el reloj */
   onTogglePausa?: () => void;
   /** Variante ultracompacta para Modo Lectura */
@@ -156,7 +162,7 @@ interface BarraMarcapasosExamenProps {
 /**
  * Barra discreta de ritmo del Marcapasos con 3 datos claros y sin agobiar:
  * 1. Reloj global (cuenta atrás + transcurrido)
- * 2. Reloj de la pregunta actual (cuenta arriba + barra de progreso 3 colores)
+ * 2. Reloj de la pregunta actual (cuenta arriba + barra de progreso 3 colores) o fase de lectura previa (5 min en supuestos)
  * 3. Indicador de desvío global (más rápido / en ritmo / por detrás)
  */
 export const BarraMarcapasosExamen: React.FC<BarraMarcapasosExamenProps> = ({
@@ -170,9 +176,22 @@ export const BarraMarcapasosExamen: React.FC<BarraMarcapasosExamenProps> = ({
   preguntasRespondidas,
   pausado,
   finalizado,
+  tiempoLecturaPreviaSegundos = 0,
+  segundosLecturaRestantes = 0,
+  onFinalizarLecturaSupuesto,
   onTogglePausa,
   modoLectura = false,
 }) => {
+  const enFaseLecturaSupuesto = !finalizado && tiempoLecturaPreviaSegundos > 0 && segundosLecturaRestantes > 0;
+  const segundosLecturaTranscurridos = Math.max(
+    0,
+    tiempoLecturaPreviaSegundos - segundosLecturaRestantes
+  );
+  const porcentajeLecturaBarra =
+    tiempoLecturaPreviaSegundos > 0
+      ? Math.min(100, Math.max(0, (segundosLecturaTranscurridos / tiempoLecturaPreviaSegundos) * 100))
+      : 0;
+
   const evalPregunta = evaluarEstadoPreguntaMarcapasos(
     segundosPreguntaActual,
     tiempoObjetivoPreguntaSegundos
@@ -182,6 +201,7 @@ export const BarraMarcapasosExamen: React.FC<BarraMarcapasosExamenProps> = ({
     tiempoTranscurridoSegundos: segundosTranscurridosGlobal,
     preguntasRespondidas,
     tiempoObjetivoExactoPorPreguntaSegundos,
+    tiempoLecturaPreviaSegundos,
     tiempoIdealAcumuladoPersonalizadoSegundos,
   });
 
@@ -257,21 +277,43 @@ export const BarraMarcapasosExamen: React.FC<BarraMarcapasosExamenProps> = ({
           </span>
         </button>
 
-        {/* 2. Pregunta actual compacto con mini barra */}
-        <div
-          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border ${estiloPregunta.caja}`}
-          title={`Pregunta actual: ${formatearTiempoMarcapasos(segundosPreguntaActual)} / objetivo ${formatearTiempoMarcapasos(tiempoObjetivoPreguntaSegundos)} (${evalPregunta.etiqueta})`}
-        >
-          <span className={`font-mono font-black ${estiloPregunta.texto}`}>
-            P: {formatearTiempoMarcapasos(segundosPreguntaActual)}
-          </span>
-          <span className="w-10 h-1.5 rounded-full bg-slate-200/90 dark:bg-slate-700 overflow-hidden inline-block">
-            <span
-              className={`block h-full rounded-full transition-all duration-300 ${estiloPregunta.barra}`}
-              style={{ width: `${evalPregunta.porcentajeBarra}%` }}
-            />
-          </span>
-        </div>
+        {/* 2. Fase de lectura del supuesto (5 min) o Pregunta actual compacto con mini barra */}
+        {enFaseLecturaSupuesto ? (
+          <div
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200"
+            title="Tiempo previo reservado para lectura del relato del supuesto práctico (5:00 min)"
+          >
+            <i className="fa-solid fa-book-open text-[9.5px] text-amber-600 dark:text-amber-400"></i>
+            <span className="font-mono font-black">
+              Lectura: {formatearTiempoMarcapasos(segundosLecturaRestantes)}
+            </span>
+            {onFinalizarLecturaSupuesto && (
+              <button
+                type="button"
+                onClick={onFinalizarLecturaSupuesto}
+                className="ml-0.5 px-1.5 py-0.2 rounded bg-amber-600 hover:bg-amber-700 text-white text-[9.5px] font-bold cursor-pointer"
+                title="Pasar ya al cronómetro de preguntas"
+              >
+                Preguntas
+              </button>
+            )}
+          </div>
+        ) : (
+          <div
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border ${estiloPregunta.caja}`}
+            title={`Pregunta actual: ${formatearTiempoMarcapasos(segundosPreguntaActual)} / objetivo ${formatearTiempoMarcapasos(tiempoObjetivoPreguntaSegundos)} (${evalPregunta.etiqueta})`}
+          >
+            <span className={`font-mono font-black ${estiloPregunta.texto}`}>
+              P: {formatearTiempoMarcapasos(segundosPreguntaActual)}
+            </span>
+            <span className="w-10 h-1.5 rounded-full bg-slate-200/90 dark:bg-slate-700 overflow-hidden inline-block">
+              <span
+                className={`block h-full rounded-full transition-all duration-300 ${estiloPregunta.barra}`}
+                style={{ width: `${evalPregunta.porcentajeBarra}%` }}
+              />
+            </span>
+          </div>
+        )}
 
         {/* 3. Desvío global compacto */}
         <span
@@ -315,6 +357,8 @@ export const BarraMarcapasosExamen: React.FC<BarraMarcapasosExamenProps> = ({
                 ? 'Reloj global (en pausa)'
                 : tiempoGlobalAgotado
                 ? 'Objetivo global superado'
+                : tiempoLecturaPreviaSegundos > 0
+                ? 'Reloj global (+5m lectura)'
                 : 'Reloj global'}
             </span>
             <div className="flex items-baseline gap-1.5 flex-wrap">
@@ -348,39 +392,73 @@ export const BarraMarcapasosExamen: React.FC<BarraMarcapasosExamenProps> = ({
         )}
       </div>
 
-      {/* 2. RELOJ PREGUNTA ACTUAL + BARRA DE PROGRESO DE 3 ESTADOS */}
-      <div className={`px-2.5 py-1.5 rounded-xl border transition-colors ${estiloPregunta.caja}`}>
-        <div className="flex items-center justify-between gap-2 leading-tight">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[9px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">
-              Pregunta actual
-            </span>
-            <span className={`font-mono font-black text-xs ${estiloPregunta.texto}`}>
-              {formatearTiempoMarcapasos(segundosPreguntaActual)}
-            </span>
-            <span className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400">
-              / {formatearTiempoMarcapasos(tiempoObjetivoPreguntaSegundos)}
+      {/* 2. LECTURA PREVIA DEL SUPUESTO (5:00) O RELOJ PREGUNTA ACTUAL + BARRA DE PROGRESO */}
+      {enFaseLecturaSupuesto ? (
+        <div className="px-2.5 py-1.5 rounded-xl border transition-colors bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700/80">
+          <div className="flex items-center justify-between gap-2 leading-tight">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[9px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300 shrink-0">
+                Lectura supuesto
+              </span>
+              <span className="font-mono font-black text-xs text-amber-900 dark:text-amber-100">
+                {formatearTiempoMarcapasos(segundosLecturaRestantes)}
+              </span>
+              <span className="text-[9.5px] font-mono text-amber-700/80 dark:text-amber-300/80">
+                / {formatearTiempoMarcapasos(tiempoLecturaPreviaSegundos)}
+              </span>
+            </div>
+            {onFinalizarLecturaSupuesto && (
+              <button
+                type="button"
+                onClick={onFinalizarLecturaSupuesto}
+                className="px-1.5 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[9.5px] font-bold cursor-pointer shrink-0 transition-colors"
+                title="Terminar lectura previa y empezar a contabilizar la pregunta actual"
+              >
+                Ir a preguntas
+              </button>
+            )}
+          </div>
+          <div className="relative mt-1.5 h-1.5 w-full rounded-full bg-amber-200/80 dark:bg-amber-900/60 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-amber-500 dark:bg-amber-400 transition-all duration-300"
+              style={{ width: `${porcentajeLecturaBarra}%` }}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className={`px-2.5 py-1.5 rounded-xl border transition-colors ${estiloPregunta.caja}`}>
+          <div className="flex items-center justify-between gap-2 leading-tight">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">
+                Pregunta actual
+              </span>
+              <span className={`font-mono font-black text-xs ${estiloPregunta.texto}`}>
+                {formatearTiempoMarcapasos(segundosPreguntaActual)}
+              </span>
+              <span className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400">
+                / {formatearTiempoMarcapasos(tiempoObjetivoPreguntaSegundos)}
+              </span>
+            </div>
+            <span className={`text-[9.5px] font-bold truncate ${estiloPregunta.etiqueta}`}>
+              {evalPregunta.etiqueta}
             </span>
           </div>
-          <span className={`text-[9.5px] font-bold truncate ${estiloPregunta.etiqueta}`}>
-            {evalPregunta.etiqueta}
-          </span>
-        </div>
 
-        {/* Barra de progreso visual con marca sutil del umbral 35% */}
-        <div className="relative mt-1.5 h-1.5 w-full rounded-full bg-slate-200/90 dark:bg-slate-700/80 overflow-hidden">
-          <div
-            className={`h-full rounded-full transition-all duration-300 ${estiloPregunta.barra}`}
-            style={{ width: `${evalPregunta.porcentajeBarra}%` }}
-          />
-          <span
-            aria-hidden="true"
-            className="absolute top-0 bottom-0 w-px bg-white/80 dark:bg-slate-900/70"
-            style={{ left: '35%' }}
-            title={`Umbral lectura rápida (${evalPregunta.umbralRapidoSegundos}s)`}
-          />
+          {/* Barra de progreso visual con marca sutil del umbral 35% */}
+          <div className="relative mt-1.5 h-1.5 w-full rounded-full bg-slate-200/90 dark:bg-slate-700/80 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${estiloPregunta.barra}`}
+              style={{ width: `${evalPregunta.porcentajeBarra}%` }}
+            />
+            <span
+              aria-hidden="true"
+              className="absolute top-0 bottom-0 w-px bg-white/80 dark:bg-slate-900/70"
+              style={{ left: '35%' }}
+              title={`Umbral lectura rápida (${evalPregunta.umbralRapidoSegundos}s)`}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 3. INDICADOR DE DESVÍO GLOBAL (MARCAPASOS) */}
       <div

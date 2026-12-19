@@ -1109,10 +1109,30 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                 {preguntaActual.enunciado}
               </p>
 
+              {/* Aviso claro en preguntas dejadas en blanco tras evaluar el test */}
+              {testFinalizado && !respActual && (
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/90 dark:border-amber-700/80 bg-amber-50/90 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 ${
+                    modoLectura ? 'px-3 py-1.5 text-xs max-w-3xl mx-auto w-full' : 'px-3.5 py-2 text-xs'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold">
+                    <i className="fa-regular fa-circle-question text-amber-600 dark:text-amber-400"></i>
+                    <span>Pregunta dejada en blanco (sin responder)</span>
+                  </div>
+                  {opcionCorrectaActual && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 font-mono font-black text-[11px]">
+                      Respuesta correcta: {opcionCorrectaActual.id})
+                    </span>
+                  )}
+                </div>
+              )}
+
               {/* Opciones A, B, C, D (altura invariable, colores suaves, visado verde ✓ y aspa roja ✗) */}
               <div className={modoLectura ? `max-w-3xl mx-auto w-full ${ajusteLectura.claseListaOpciones}` : 'space-y-2.5 pt-1'}>
                 {preguntaActual.opciones.map((opc) => {
                   const seleccionada = respActual === opc.id;
+                  const estaEnBlancoEvaluada = testFinalizado && !respActual;
                   let claseCaja =
                     'border-slate-300 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/70 hover:bg-indigo-50/40 dark:hover:bg-slate-700/60 text-slate-800 dark:text-slate-200';
                   let claseLetra =
@@ -1125,10 +1145,18 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                         'border-emerald-300/85 dark:border-emerald-800/70 bg-emerald-50/45 dark:bg-emerald-950/20 text-slate-900 dark:text-slate-100';
                       claseLetra =
                         'bg-emerald-100/85 dark:bg-emerald-900/50 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200';
-                      indicadorDerecha = (
+                      indicadorDerecha = estaEnBlancoEvaluada ? (
+                        <span
+                          className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-bold flex items-center gap-1 whitespace-nowrap"
+                          title="Respuesta correcta (esta pregunta quedó en blanco sin responder)"
+                        >
+                          <i className="fa-solid fa-check text-[10px]"></i>
+                          <span>Correcta · En blanco</span>
+                        </span>
+                      ) : (
                         <span
                           className="h-6 w-6 rounded-full bg-emerald-100 dark:bg-emerald-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-600 dark:text-emerald-400 flex items-center justify-center"
-                          title="Respuesta acertada / correcta"
+                          title={seleccionada ? 'Respuesta acertada' : 'Respuesta correcta'}
                         >
                           <i className="fa-solid fa-check text-xs"></i>
                         </span>
@@ -1184,7 +1212,13 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                           <span className={`flex-1 text-center font-medium block ${ajusteLectura.claseTextoOpcion}`}>
                             {opc.texto}
                           </span>
-                          <span className="h-7 w-7 shrink-0 flex items-center justify-center">
+                          <span
+                            className={
+                              estaEnBlancoEvaluada && opc.esCorrecta
+                                ? 'shrink-0 flex items-center justify-end'
+                                : 'h-7 w-7 shrink-0 flex items-center justify-center'
+                            }
+                          >
                             {indicadorDerecha}
                           </span>
                         </>
@@ -1201,7 +1235,13 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                             </span>
                           </div>
 
-                          <span className="h-6 w-6 shrink-0 mt-0.5 flex items-center justify-center">
+                          <span
+                            className={
+                              estaEnBlancoEvaluada && opc.esCorrecta
+                                ? 'shrink-0 mt-0.5 flex items-center justify-end'
+                                : 'h-6 w-6 shrink-0 mt-0.5 flex items-center justify-center'
+                            }
+                          >
                             {indicadorDerecha}
                           </span>
                         </>

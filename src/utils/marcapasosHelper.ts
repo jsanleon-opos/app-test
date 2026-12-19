@@ -2,6 +2,9 @@ import { PreguntaExamen, TipoPrueba } from '../types';
 
 export const CLAVE_LS_MODO_MARCAPASOS = 'c1_modo_marcapasos_activo';
 
+/** Tiempo previo de lectura del relato del Supuesto Práctico (5:00 min = 300 s) */
+export const TIEMPO_LECTURA_PREVIA_SUPUESTO_SEG = 300;
+
 /** Tiempo objetivo por pregunta en Supuestos Prácticos (2:00 min = 120 s) */
 export const TIEMPO_OBJETIVO_SUPUESTO_SEG = 120;
 
@@ -20,6 +23,7 @@ export const UMBRAL_FRENO_SUPUESTO_SEG = 25;
 export interface ConfiguracionMarcapasos {
   esSupuesto: boolean;
   numPreguntasActivas: number;
+  tiempoLecturaPreviaSegundos: number;
   tiempoObjetivoPorPreguntaSegundos: number;
   tiempoObjetivoExactoPorPreguntaSegundos: number;
   tiempoTotalObjetivoSegundos: number;
@@ -106,7 +110,7 @@ export function contarPreguntasActivasExamen(preguntas: PreguntaExamen[] | undef
 
 /**
  * Calcula automáticamente el tiempo objetivo por pregunta y total según el tipo de prueba y N preguntas activas.
- * - Supuesto (`tipo === 'supuesto'`): 120 s/preg -> N * 120 s (20 preg = 40:00 exactos)
+ * - Supuesto (`tipo === 'supuesto'`): 5:00 min (300 s) de lectura previa del supuesto + 120 s/preg -> 300 + N * 120 s (20 preg = 45:00 exactos)
  * - Test normal: 34 s/preg (base 2400/70 = 34,28 s) -> Math.round(N * (2400 / 70)) (70 preg = 40:00 exactos)
  */
 export function calcularConfiguracionMarcapasos(
@@ -120,9 +124,11 @@ export function calcularConfiguracionMarcapasos(
     return {
       esSupuesto: true,
       numPreguntasActivas: n,
+      tiempoLecturaPreviaSegundos: TIEMPO_LECTURA_PREVIA_SUPUESTO_SEG,
       tiempoObjetivoPorPreguntaSegundos: TIEMPO_OBJETIVO_SUPUESTO_SEG,
       tiempoObjetivoExactoPorPreguntaSegundos: TIEMPO_OBJETIVO_SUPUESTO_SEG,
-      tiempoTotalObjetivoSegundos: n * TIEMPO_OBJETIVO_SUPUESTO_SEG,
+      tiempoTotalObjetivoSegundos:
+        TIEMPO_LECTURA_PREVIA_SUPUESTO_SEG + n * TIEMPO_OBJETIVO_SUPUESTO_SEG,
       umbralRapidoSegundos: Math.round(TIEMPO_OBJETIVO_SUPUESTO_SEG * PROPORCION_UMBRAL_RAPIDO), // 42s
       umbralFrenoSupuestoSegundos: UMBRAL_FRENO_SUPUESTO_SEG, // 25s
     };
@@ -131,6 +137,7 @@ export function calcularConfiguracionMarcapasos(
   return {
     esSupuesto: false,
     numPreguntasActivas: n,
+    tiempoLecturaPreviaSegundos: 0,
     tiempoObjetivoPorPreguntaSegundos: TIEMPO_OBJETIVO_TEST_SEG,
     tiempoObjetivoExactoPorPreguntaSegundos: TIEMPO_EXACTO_TEST_SEG,
     tiempoTotalObjetivoSegundos: Math.round(n * TIEMPO_EXACTO_TEST_SEG),
@@ -220,6 +227,8 @@ export function calcularDesvioGlobalMarcapasos(params: {
   tiempoTranscurridoSegundos: number;
   preguntasRespondidas: number;
   tiempoObjetivoExactoPorPreguntaSegundos: number;
+  /** Tiempo previo de lectura del supuesto (300 s = 5 min en supuestos) */
+  tiempoLecturaPreviaSegundos?: number;
   /** Opcional para simulacros mixtos (70 test + 20 supuesto): suma exacta del tiempo ideal de las preguntas ya respondidas */
   tiempoIdealAcumuladoPersonalizadoSegundos?: number;
 }): EvaluacionDesvioGlobal {
@@ -227,17 +236,28 @@ export function calcularDesvioGlobalMarcapasos(params: {
     tiempoTranscurridoSegundos,
     preguntasRespondidas,
     tiempoObjetivoExactoPorPreguntaSegundos,
+    tiempoLecturaPreviaSegundos = 0,
     tiempoIdealAcumuladoPersonalizadoSegundos,
   } = params;
 
   const transcurrido = Math.max(0, Math.round(tiempoTranscurridoSegundos || 0));
+  const lecturaPrevia = Math.max(0, Math.round(tiempoLecturaPreviaSegundos || 0));
   const objetivoUnitario = Math.max(1, tiempoObjetivoExactoPorPreguntaSegundos || TIEMPO_OBJETIVO_TEST_SEG);
 
   // Tolerancia razonable para considerar "En ritmo" sin parpadeos constantes
   const tolerancia = Math.max(10, Math.min(25, Math.round(objetivoUnitario * 0.25)));
 
   if (preguntasRespondidas <= 0) {
-    const tiempoBasePrimera = Math.round(objetivoUnitario);
+    if (lecturaPrevia > 0 && transcurrido <= lecturaPrevia) {
+      return {
+        estado: 'en_ritmo',
+        diferenciaSegundos: 0,
+        tiempoIdealAcumuladoSegundos: lecturaPrevia,
+        texto: `Lectura del supuesto (${formatearDesvioCorto(lecturaPrevia - transcurrido)} rest.)`,
+      };
+    }
+
+    const tiempoBasePrimera = lecturaPrevia + Math.round(objetivoUnitario);
     if (transcurrido > tiempoBasePrimera + tolerancia) {
       const retraso = transcurrido - tiempoBasePrimera;
       return {
@@ -258,8 +278,8 @@ export function calcularDesvioGlobalMarcapasos(params: {
   const tiempoIdeal =
     typeof tiempoIdealAcumuladoPersonalizadoSegundos === 'number' &&
     tiempoIdealAcumuladoPersonalizadoSegundos > 0
-      ? Math.round(tiempoIdealAcumuladoPersonalizadoSegundos)
-      : Math.round(preguntasRespondidas * objetivoUnitario);
+      ? Math.round(tiempoIdealAcumuladoPersonalizadoSegundos) + lecturaPrevia
+      : lecturaPrevia + Math.round(preguntasRespondidas * objetivoUnitario);
 
   const diferencia = transcurrido - tiempoIdeal;
 
