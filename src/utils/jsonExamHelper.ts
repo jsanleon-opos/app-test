@@ -3114,19 +3114,16 @@ function parsearPreguntasDesdeTextoPlano(
     if (!preguntaActual || preguntaActual.opciones.length < 2) return;
 
     const esRes = preguntaActual.esReserva;
-    let sol = preguntaActual.solucion;
 
-    // Si no venía inline en la propia pregunta, buscar en la plantilla
-    if (!sol) {
-      if (esRes) {
-        sol =
-          (preguntaActual.numeroReserva ? solucionesReserva.get(preguntaActual.numeroReserva) : undefined) ||
-          solucionesReserva.get(preguntaActual.id) ||
-          solucionesOrdinarias.get(preguntaActual.id);
-      } else {
-        sol = solucionesOrdinarias.get(preguntaActual.id);
-      }
-    }
+    // Prioridad absoluta a la Plantilla de respuestas del bloque final (ej. 1.b, 2.d)
+    // Nunca puede ser sobrescrita por detecciones en línea
+    const solPlantilla = esRes
+      ? (preguntaActual.numeroReserva ? solucionesReserva.get(preguntaActual.numeroReserva) : undefined) ||
+        solucionesReserva.get(preguntaActual.id) ||
+        solucionesOrdinarias.get(preguntaActual.id)
+      : solucionesOrdinarias.get(preguntaActual.id);
+
+    const sol = solPlantilla || preguntaActual.solucion;
 
     // Vincular justificación oficial extraída de la plantilla si no tenía una explícita
     const justifPlantilla = esRes
@@ -3309,13 +3306,20 @@ function parsearPreguntasDesdeTextoPlano(
       if (!preguntaActual) return;
       let textoOpc = textoBruto.trim();
 
-      // 1. Detectar si la opción contiene la solución declarada al final (ej: "d) 1 mes. Solución: C", "d) 1 mes. RC: C")
-      const solEnOpcionMatch = textoOpc.match(
-        /(?:[\-\.\,\;\—]?\s*(?:[\*\_\s]*)[\(\[]?\s*(?:\bSoluci[oó]n\b|\bSolucion\b|\bSol\b|\bRespuesta(?:\s+correcta)?\b|\bResp\b|\bRta\b|\bRpta\b|\bRC\b|\bR\s*[\:\-\=]|\bCorrecta\b|\bClave\b)[\*\_\s]*[\:\-\=\)]*[\*\_\s]*(?:(?:la\s+|es\s+la\s+|opci[oó]n\s+|letra\s+)?[\(\[]?\s*([A-Da-d])\s*[\)\]\.]?))/i
-      );
-      if (solEnOpcionMatch && solEnOpcionMatch[1]) {
-        preguntaActual.solucion = solEnOpcionMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
-        textoOpc = textoOpc.replace(solEnOpcionMatch[0], '').trim();
+      // 1. Detectar solución declarada explícitamente al final de la opción (ej: "d) 1 mes. Solución: C").
+      // REGLA: Nunca capturar ni eliminar subcadenas con "RC" (sigla contable Retención de Crédito, "RC de...", "RC-ADOK")
+      // dentro del texto de las opciones; solo se lee clave explícita [RC: X] sin modificar el texto.
+      const rcCorchetesMatch = textoOpc.match(/\[RC\s*:\s*([A-D])\]/i);
+      if (rcCorchetesMatch && rcCorchetesMatch[1]) {
+        preguntaActual.solucion = rcCorchetesMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+      } else {
+        const solEnOpcionMatch = textoOpc.match(
+          /(?:[\-\.\,\;\—]\s*|\s+)[\*\_]*[\(\[]?\s*(?:\bSoluci[oó]n\b|\bSolucion\b|\bRespuesta(?:\s+correcta)?\b|\bResp\b|\bRta\b|\bRpta\b|\bClave\b)[\*\_\s]*[\:\=][\*\_\s]*(?:(?:la\s+|es\s+la\s+|opci[oó]n\s+|letra\s+)?[\(\[]?\s*([A-Da-d])\s*[\)\]\.]?)\s*$/i
+        );
+        if (solEnOpcionMatch && solEnOpcionMatch[1]) {
+          preguntaActual.solucion = solEnOpcionMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+          textoOpc = textoOpc.replace(solEnOpcionMatch[0], '').trim();
+        }
       }
 
       // 2. Comprobar si esta opción específica viene marcada como la correcta
@@ -3511,16 +3515,26 @@ function parsearPreguntasDesdeTextoPlano(
 
     // Detectar si la pregunta está marcada como anulada inline: "Solución: ANULADA", "RC: ANULADA"
     const solAnulMatch = linea.match(
-      /^(?:[\*\_\-\s\•\>]*)[\(\[]?\s*(?:\bSoluci[oó]n\b|\bSolucion\b|\bSol\b|\bRespuesta(?:\s+correcta)?\b|\bRC\b|\bR\s*[\:\-\=]|\bResp\b|\bRta\b|\bRpta\b|\bCorrecta\b)[\*\_\s]*[\:\-\=\)]*[\*\_\s]*(?:ANULAD[AO]|CANCELAD[AO]|SIN\s+EFECTO|MODIFICADA)\b/i
+      /^(?:[\*\_\-\s\•\>]*)[\(\[]?\s*(?:(?:\bSoluci[oó]n\b|\bSolucion\b|\bSol\b|\bRespuesta(?:\s+correcta)?\b|\bResp\b|\bRta\b|\bRpta\b|\bCorrecta\b)[\*\_\s]*[\:\-\=\)]+|(?:\bRC\b|\bR\b)\s*:)[\*\_\s]*(?:ANULAD[AO]|CANCELAD[AO]|SIN\s+EFECTO|MODIFICADA)\b/i
     );
     if (solAnulMatch && preguntaActual) {
       preguntaActual.esAnulada = true;
       continue;
     }
 
-    // Detectar solución inline bajo la pregunta: "Solución: B", "**Solución:** B", "RC: C", "Sol: D", etc.
+    // Detectar clave "RC" estricta: SOLO línea completa con dos puntos explícitos ("RC: B")
+    // o entre corchetes explícitos ("[RC: B]"), nunca en medio de frases ni siglas contables ("RC-ADOK", "RC de...")
+    const rcLineaMatch =
+      linea.match(/^\s*RC\s*:\s*([A-D])\s*$/i) ||
+      linea.match(/^\s*\[RC\s*:\s*([A-D])\]\s*$/i);
+    if (rcLineaMatch && preguntaActual) {
+      preguntaActual.solucion = rcLineaMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+      continue;
+    }
+
+    // Detectar solución inline bajo la pregunta: "Solución: B", "**Solución:** B", "Sol: D", etc. (sin "RC")
     const solMatch = linea.match(
-      /^(?:[\*\_\-\s\•\>]*)[\(\[]?\s*(?:\bSoluci[oó]n\b|\bSolucion\b|\bSol\b|\bRespuesta(?:\s+correcta)?\b|\bResp\b|\bRta\b|\bRpta\b|\bRC\b|\bR\s*[\:\-\=]|\bCorrecta\b|\bClave\b|\bOpci[oó]n\s+correcta\b)[\*\_\s]*[\:\-\=\)]*[\*\_\s]*(?:(?:la\s+|es\s+la\s+|opci[oó]n\s+|letra\s+)?[\(\[]?\s*([A-Da-d])\s*[\)\]\.\,]?)(.*)$/i
+      /^(?:[\*\_\-\s\•\>]*)[\(\[]?\s*(?:\bSoluci[oó]n\b|\bSolucion\b|\bSol\b|\bRespuesta(?:\s+correcta)?\b|\bResp\b|\bRta\b|\bRpta\b|\bR\s*[\:\=]|\bCorrecta\b|\bClave\b|\bOpci[oó]n\s+correcta\b)[\*\_\s]*[\:\=][\*\_\s]*(?:(?:la\s+|es\s+la\s+|opci[oó]n\s+|letra\s+)?[\(\[]?\s*([A-Da-d])\s*[\)\]\.\,]?)(?=\s|$)(.*)$/i
     );
     if (solMatch && preguntaActual) {
       preguntaActual.solucion = solMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
