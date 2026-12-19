@@ -68,6 +68,7 @@ import {
   calcularResultadoExamenConReservas,
   normalizarMapaRespuestas,
   validarOpcionesIncompletasExamen,
+  obtenerEvaluacionAptoExamen,
 } from './utils/jsonExamHelper';
 import {
   eliminarDeIndexedDB,
@@ -1718,12 +1719,14 @@ export default function App() {
       lista = lista.filter((ex) => ex.ambito === filtroAmbito);
     }
 
-    // 4. Filtro de Estado
+    // 4. Filtro de Estado (corte real >= 50%: 50/100 PT en tests y 25/50 PT en supuestos)
     if (filtroEstado !== 'todos') {
       lista = lista.filter((ex) => {
         if (filtroEstado === 'pendiente') return !ex.resultado;
-        if (filtroEstado === 'apto') return !!ex.resultado && (ex.resultado.puntuacionTransformada || 0) >= 25;
-        if (filtroEstado === 'no_apto') return !!ex.resultado && (ex.resultado.puntuacionTransformada || 0) < 25;
+        const evalApto = obtenerEvaluacionAptoExamen(ex);
+        if (!evalApto) return false;
+        if (filtroEstado === 'apto') return evalApto.esApto;
+        if (filtroEstado === 'no_apto') return !evalApto.esApto;
         return true;
       });
     }
@@ -1837,14 +1840,20 @@ export default function App() {
           valA = a.resultado ? Number(a.resultado.puntuacionDirecta) : -999;
           valB = b.resultado ? Number(b.resultado.puntuacionDirecta) : -999;
           break;
-        case 'pt':
-          valA = a.resultado ? Number(a.resultado.puntuacionTransformada) : -999;
-          valB = b.resultado ? Number(b.resultado.puntuacionTransformada) : -999;
+        case 'pt': {
+          const evA = obtenerEvaluacionAptoExamen(a);
+          const evB = obtenerEvaluacionAptoExamen(b);
+          valA = evA ? evA.ptNormalizado100 : -999;
+          valB = evB ? evB.ptNormalizado100 : -999;
           break;
-        case 'calificacion':
-          valA = !a.resultado ? 0 : (a.resultado.puntuacionTransformada >= 25 ? 2 : 1);
-          valB = !b.resultado ? 0 : (b.resultado.puntuacionTransformada >= 25 ? 2 : 1);
+        }
+        case 'calificacion': {
+          const evA = obtenerEvaluacionAptoExamen(a);
+          const evB = obtenerEvaluacionAptoExamen(b);
+          valA = !evA ? 0 : evA.esApto ? 2 : 1;
+          valB = !evB ? 0 : evB.esApto ? 2 : 1;
           break;
+        }
       }
 
       if (valA < valB) return direccionOrden === 'asc' ? -1 : 1;
@@ -1979,8 +1988,10 @@ export default function App() {
   const notaMedia =
     examenesConNota.length > 0
       ? (
-          examenesConNota.reduce((acc, e) => acc + (e.resultado?.puntuacionTransformada || 0), 0) /
-          examenesConNota.length
+          examenesConNota.reduce(
+            (acc, e) => acc + (obtenerEvaluacionAptoExamen(e)?.ptNormalizado100 ?? 0),
+            0
+          ) / examenesConNota.length
         ).toFixed(2)
       : '0.00';
 
@@ -2058,10 +2069,10 @@ export default function App() {
                     type="button"
                     onClick={() => setMostrarModalVersion(true)}
                     className="text-[9px] sm:text-[9.5px] font-black uppercase px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-500 font-mono inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
-                    title="Ver novedades y últimos cambios de la Versión 3.9"
+                    title="Ver novedades y últimos cambios de la Versión 4.0"
                   >
                     <i className="fa-solid fa-sparkles text-[8px] text-amber-300"></i>
-                    <span>v3.9 · Novedades</span>
+                    <span>v4.0 · Novedades</span>
                   </button>
                   <span className="text-[8.5px] font-black uppercase px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
@@ -2090,7 +2101,7 @@ export default function App() {
                     className="text-emerald-600 dark:text-emerald-400 hover:underline font-bold cursor-pointer inline-flex items-center gap-1"
                   >
                     <i className="fa-solid fa-clock-rotate-left text-[8.5px]"></i>
-                    <span>Actualización v3.9 (Buscador Biblioteca · Títulos/Capítulos IA · Modo Lectura Ajustado · Selector Carpeta Exportación)</span>
+                    <span>Actualización v4.0 (Gráfico Evolución por Áreas Temáticas · Corrección APTO/PT · Supuestos +5m Lectura · Subrayador Movible)</span>
                   </button>
                 </p>
               </div>
@@ -2123,10 +2134,10 @@ export default function App() {
                 type="button"
                 onClick={() => setMostrarModalVersion(true)}
                 className="h-8.5 px-2.5 sm:px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 text-xs font-bold shadow-2xs transition-all cursor-pointer"
-                title="Notas de la versión 3.9 y últimos cambios implementados"
+                title="Notas de la versión 4.0 y últimos cambios implementados"
               >
                 <i className="fa-solid fa-code-branch text-emerald-600 dark:text-emerald-400 text-[11px]"></i>
-                <span className="hidden sm:inline">Versión 3.9</span>
+                <span className="hidden sm:inline">Versión 4.0</span>
               </button>
 
               <button
@@ -2872,6 +2883,18 @@ export default function App() {
                           </option>
                         ))}
                       </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTabActiva('analisis');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="py-1.5 px-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10.5px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                        title="Abrir el gráfico de evolución por áreas temáticas C1 en la pestaña Analítica"
+                      >
+                        <i className="fa-solid fa-chart-line text-[10px]"></i>
+                        <span className="hidden sm:inline">Evolución</span>
+                      </button>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -3032,10 +3055,10 @@ export default function App() {
                         {/* 6. Punt. Transf. */}
                         <th
                           onClick={() => toggleOrdenColumna('pt')}
-                          className={`py-2.5 px-1.5 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors w-[55px] ${
+                          className={`py-2.5 px-1.5 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors w-[70px] ${
                             columnaOrden === 'pt' ? 'bg-indigo-50/60 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : ''
                           }`}
-                          title="Puntuación Transformada (Corte oficial: 25 PT / 50 PT)"
+                          title="Puntuación Transformada: Tests sobre 100 PT (corte 50 PT / 50%) · Supuestos sobre 50 PT (corte 25 PT / 50%)"
                         >
                           <div className="flex items-center justify-center gap-1">
                             <span>PT</span>
@@ -3053,10 +3076,10 @@ export default function App() {
                         {/* 8. Calificación */}
                         <th
                           onClick={() => toggleOrdenColumna('calificacion')}
-                          className={`py-2.5 px-1.5 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors w-[80px] ${
+                          className={`py-2.5 px-1.5 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors w-[84px] ${
                             columnaOrden === 'calificacion' ? 'bg-indigo-50/60 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : ''
                           }`}
-                          title="Calificación oficial (Apto / No apto / Sin realizar)"
+                          title="Calificación oficial: APTO requiere al menos 50% (≥50/100 PT en tests, ≥25/50 PT en supuestos)"
                         >
                           <div className="flex items-center justify-center gap-1">
                             <span>Estado</span>
@@ -3078,9 +3101,13 @@ export default function App() {
                         const totalOrd = item.preguntas.filter((p) => !p.esReserva).length;
                         const totalRes = item.preguntas.filter((p) => p.esReserva).length;
                         const tieneResultado = !!item.resultado;
+                        const evalApto = obtenerEvaluacionAptoExamen(item);
                         const pd = tieneResultado ? Number(item.resultado?.puntuacionDirecta).toFixed(2) : '-';
-                        const pt = tieneResultado ? Number(item.resultado?.puntuacionTransformada).toFixed(2) : '-';
-                        const esApto = tieneResultado && (item.resultado?.puntuacionTransformada || 0) >= 25;
+                        const pt = evalApto ? evalApto.ptVisual.toFixed(2) : '-';
+                        const esApto = Boolean(evalApto?.esApto);
+                        const escalaPT = evalApto?.escalaPT ?? (item.tipo === 'supuesto' ? 50 : 100);
+                        const umbralCortePT = evalApto?.umbralCortePT ?? (item.tipo === 'supuesto' ? 25 : 50);
+                        const porcentajeReal = evalApto ? evalApto.porcentaje : 0;
 
                         // Categoría resuelta
                         const categoriaActual: CategoriaExamen = item.categoria || deducirCategoriaExamen(item.tipo, item.origen);
@@ -3257,16 +3284,18 @@ export default function App() {
                             </td>
 
                             {/* PUNTUACIÓN TRANSFORMADA (PT) */}
-                            <td className="py-2 px-1.5 text-center whitespace-nowrap font-mono font-black">
+                            <td className="py-2 px-1 text-center whitespace-nowrap font-mono font-black">
                               {tieneResultado ? (
                                 <span
-                                  className={`px-1 py-0.5 rounded text-[10.5px] border ${
+                                  className={`inline-flex flex-col items-center leading-tight px-1.5 py-0.5 rounded text-[10.5px] border ${
                                     esApto
                                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
                                       : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
                                   }`}
+                                  title={`${pt} / ${escalaPT} PT (${porcentajeReal.toFixed(1)}%) · Corte APTO: ${umbralCortePT} PT (50%)`}
                                 >
-                                  {pt}
+                                  <span>{pt}</span>
+                                  <span className="text-[8px] font-bold opacity-70">/{escalaPT}</span>
                                 </span>
                               ) : (
                                 <span className="text-slate-300 dark:text-slate-600 font-normal text-xs">-</span>
@@ -3311,6 +3340,7 @@ export default function App() {
                                       ? 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-700'
                                       : 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-700'
                                   }`}
+                                  title={`Rendimiento real: ${porcentajeReal.toFixed(1)}% · Corte mínimo APTO: 50% (${umbralCortePT}/${escalaPT} PT)`}
                                 >
                                   <i className={`fa-solid ${esApto ? 'fa-check' : 'fa-xmark'} text-[7.5px]`}></i>
                                   <span>{esApto ? 'APTO' : 'NO APTO'}</span>
@@ -3395,7 +3425,10 @@ export default function App() {
                     const totalOrd = item.preguntas.filter((p) => !p.esReserva).length;
                     const totalRes = item.preguntas.filter((p) => p.esReserva).length;
                     const tieneResultado = !!item.resultado;
-                    const esApto = tieneResultado && (item.resultado?.puntuacionTransformada || 0) >= 25;
+                    const evalApto = obtenerEvaluacionAptoExamen(item);
+                    const esApto = Boolean(evalApto?.esApto);
+                    const escalaPT = evalApto?.escalaPT ?? (item.tipo === 'supuesto' ? 50 : 100);
+                    const ptVisualCard = evalApto ? evalApto.ptVisual.toFixed(2) : '0.00';
                     const categoriaActual: CategoriaExamen = item.categoria || deducirCategoriaExamen(item.tipo, item.origen);
                     const catInfo = CATEGORIAS_EXAMEN_INFO[categoriaActual];
 
@@ -3506,20 +3539,28 @@ export default function App() {
                           </div>
 
                           {item.resultado ? (
-                            <div className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs flex items-center justify-between font-mono">
-                              <span className="text-slate-500 text-[10px]">Puntuación:</span>
+                            <div className="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs flex items-center justify-between gap-1.5 font-mono flex-wrap">
+                              <span
+                                className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded border ${
+                                  esApto
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-700'
+                                    : 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-700'
+                                }`}
+                              >
+                                {esApto ? '✓ APTO' : '✗ NO APTO'}
+                              </span>
                               <div className="flex items-center gap-1.5">
-                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                <span className="font-bold text-slate-800 dark:text-slate-200 text-[11px]">
                                   {Number(item.resultado.puntuacionDirecta).toFixed(2)} PD
                                 </span>
                                 <span
-                                  className={`px-1.5 py-0.2 rounded font-black text-[10px] border ${
+                                  className={`px-1.5 py-0.5 rounded font-black text-[10px] border ${
                                     esApto
                                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300'
                                       : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950 dark:text-rose-300'
                                   }`}
                                 >
-                                  {Number(item.resultado.puntuacionTransformada).toFixed(2)} PT
+                                  {ptVisualCard}/{escalaPT} PT
                                 </span>
                               </div>
                             </div>
@@ -3612,6 +3653,12 @@ export default function App() {
             examenes={historialPruebas}
             onCargarExamen={iniciarExamenDesdeOtraSeccion}
             onIrAGenerador={() => setTabActiva('importar_json')}
+            onFiltrarHistorialPorTematica={(catId) => {
+              setFiltroTematicaHistorial(catId);
+              setFiltroLeyHistorial('todas');
+              setTabActiva('historial');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
@@ -3652,7 +3699,7 @@ export default function App() {
                     onClick={() => setMostrarModalVersion(true)}
                     className="text-[9.5px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 cursor-pointer"
                   >
-                    Versión 3.9.0 · Ver últimos cambios
+                    Versión 4.0.0 · Ver últimos cambios
                   </button>
                   <span className="text-slate-300 dark:text-slate-700">•</span>
                   <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
@@ -3833,25 +3880,31 @@ export default function App() {
                 </span>
               </div>
 
-              {examenRecuperarPregunta.resultado && (
-                <div className="flex items-center gap-2 pt-1 font-mono text-[11px] flex-wrap">
-                  <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-slate-200">
-                    PD: {Number(examenRecuperarPregunta.resultado.puntuacionDirecta).toFixed(2)}
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded border font-black ${
-                      (examenRecuperarPregunta.resultado.puntuacionTransformada || 0) >= 25
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        : 'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300'
-                    }`}
-                  >
-                    PT: {Number(examenRecuperarPregunta.resultado.puntuacionTransformada).toFixed(2)}
-                  </span>
-                  <span className="text-slate-500 dark:text-slate-400 text-[10.5px]">
-                    +{examenRecuperarPregunta.resultado.aciertos} / -{examenRecuperarPregunta.resultado.fallos} / {examenRecuperarPregunta.resultado.blancos}b
-                  </span>
-                </div>
-              )}
+              {examenRecuperarPregunta.resultado && (() => {
+                const evModal = obtenerEvaluacionAptoExamen(examenRecuperarPregunta);
+                const esAptoModal = Boolean(evModal?.esApto);
+                const escalaModal = evModal?.escalaPT ?? (examenRecuperarPregunta.tipo === 'supuesto' ? 50 : 100);
+                const ptModal = evModal ? evModal.ptVisual.toFixed(2) : Number(examenRecuperarPregunta.resultado.puntuacionTransformada).toFixed(2);
+                return (
+                  <div className="flex items-center gap-2 pt-1 font-mono text-[11px] flex-wrap">
+                    <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-slate-200">
+                      PD: {Number(examenRecuperarPregunta.resultado.puntuacionDirecta).toFixed(2)}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded border font-black ${
+                        esAptoModal
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300'
+                      }`}
+                    >
+                      PT: {ptModal}/{escalaModal} ({esAptoModal ? 'APTO' : 'NO APTO'})
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400 text-[10.5px]">
+                      +{examenRecuperarPregunta.resultado.aciertos} / -{examenRecuperarPregunta.resultado.fallos} / {examenRecuperarPregunta.resultado.blancos}b
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Las 2 opciones solicitadas por el usuario */}
@@ -3939,26 +3992,26 @@ export default function App() {
       {/* MODAL GLOBAL DE EXPORTACIÓN DE TEST EN JSON (CARPETA POR DEFECTO + SELECCIÓN DE CARPETA Y NOMBRE) */}
       <ExportarJsonDialogModal onNotificar={(mensaje) => mostrarToast(mensaje, 'exito')} />
 
-      {/* MODAL DE VERSIÓN 3.8 Y ÚLTIMOS CAMBIOS */}
+      {/* MODAL DE VERSIÓN 4.0.0 Y ÚLTIMOS CAMBIOS */}
       {mostrarModalVersion && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="bg-white dark:bg-slate-850 rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-300 dark:border-slate-700 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3.5">
               <div className="flex items-center gap-3">
                 <div className="h-11 w-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center text-lg shadow-sm shrink-0">
-                  <i className="fa-solid fa-database"></i>
+                  <i className="fa-solid fa-sparkles"></i>
                 </div>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
-                      Notas de Versión v3.9.0
+                      Notas de Versión v4.0.0
                     </h3>
                     <span className="text-[10px] font-mono font-black uppercase text-emerald-700 dark:text-emerald-300">
-                      · Búsqueda Biblioteca · Títulos/Capítulos IA · Modo Lectura Autoajuste · Carpeta Exportación
+                      · Evolución Áreas Temáticas · Corrección APTO/PT · Supuestos +5m · Subrayador Movible
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Resumen de los últimos cambios y mejoras incorporados al Simulador C1 AGE & CAM
+                    Resumen de los últimos cambios y mejoras operativas incorporados al Simulador C1 AGE & CAM
                   </p>
                 </div>
               </div>
@@ -3972,16 +4025,26 @@ export default function App() {
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="p-3.5 rounded-2xl bg-indigo-50/95 dark:bg-indigo-950/45 border border-indigo-300 dark:border-indigo-800/80 space-y-1.5">
+              <div className="p-3.5 rounded-2xl bg-indigo-50/95 dark:bg-indigo-950/45 border-2 border-indigo-300 dark:border-indigo-700 space-y-1.5">
                 <div className="font-black text-indigo-900 dark:text-indigo-200 flex items-center gap-2">
-                  <i className="fa-solid fa-wand-magic-sparkles text-indigo-600"></i>
-                  <span>Novedad v3.9.0 · Buscador Unificado en Biblioteca, Títulos/Capítulos IA, Autoajuste Modo Lectura y Carpeta de Guardado</span>
+                  <i className="fa-solid fa-chart-line text-indigo-600"></i>
+                  <span>Novedad v4.0.0 · Evolución por Áreas Temáticas C1, Corrección APTO/PT y Mejoras Operativas</span>
                 </div>
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  • <strong>Buscador en tiempo real en «Biblioteca»</strong>: filtra simultáneamente tanto el <em>Almacén de Dudas y Notas</em> como la <em>Base de Datos de Documentos y Enlaces</em> con contadores instantáneos.<br />
-                  • <strong>Selección de aspecto concreto de Ley o Real Decreto en IA</strong>: permite elegir Títulos, Capítulos, Secciones o rangos de Artículos específicos al generar tests y supuestos.<br />
-                  • <strong>Modo Lectura autoajustado a la ventana</strong>: escala automáticamente tipografía, márgenes y distribución vertical para que enunciado, opciones A–D y botonera inferior queden siempre visibles sin corte inferior.<br />
-                  • <strong>Selector de carpeta en ventanas de Exportación</strong>: permite guardar directamente en una <em>Carpeta por defecto</em> configurable o <em>Seleccionar cualquier carpeta</em> al exportar PDFs y Copias de Seguridad.
+                  • <strong>Gráfico de Evolución por Áreas Temáticas C1 (3º Gráfico en Analítica)</strong>: analiza la evolución temporal, comparativa horizontal y matriz de dominio de las 9 áreas temáticas (CE, Ley 39/2015, Ley 40/2015, TREBEP, LCSP, LGP/LO 2/2012, Transparencia/LOPDGDD, CAM e Informática) con desglose por ley concreta, media móvil, área prioritaria de refuerzo y salto directo al Historial.<br />
+                  • <strong>Corrección estricta de APTO / NO APTO y escala PT en Historial</strong>: exige el 50% real (≥50/100 PT en tests y ≥25/50 PT en supuestos), eliminando falsos APTO en tests inferiores al 50% y mostrando la escala <code>/100</code> o <code>/50</code> junto a cada nota transformada.<br />
+                  • <strong>Mejoras operativas en Supuestos Prácticos y Tests</strong>: 5 minutos previos de lectura en supuestos (45:00 min totales para 20 preguntas), botón para ocultar/mostrar el relato del supuesto en vista normal, aviso explícito de pregunta en blanco junto a la respuesta correcta tras evaluar, y barra flotante de subrayado con ajuste automático a bordes y arrastre libre.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-50/95 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                <div className="font-black text-slate-900 dark:text-slate-200 flex items-center gap-2">
+                  <i className="fa-solid fa-wand-magic-sparkles text-indigo-500"></i>
+                  <span>Versión 3.9.0 · Legislación y Temario BOE, Marcapasos, Buscador Biblioteca y Selector Carpeta</span>
+                </div>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  • <strong>Sección Legislación y Temario C1 AGE / CAM</strong> con enlaces al BOE consolidado, vinculación a tests y seguimiento de temario.<br />
+                  • <strong>Sistema Marcapasos por pregunta</strong>, buscador unificado en Biblioteca, autoajuste del Modo Lectura y selector de carpeta en exportaciones.
                 </p>
               </div>
 
@@ -3991,8 +4054,7 @@ export default function App() {
                   <span>Versión 3.8.0 · Persistencia Nativa IndexedDB (+10.000 Preguntas) y Compresión GZIP</span>
                 </div>
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  • <strong>Almacenamiento persistente 100% en IndexedDB</strong>: adiós al límite de 5 MB de <code>localStorage</code>. Soporta más de 10.000 preguntas, 300 exámenes y colecciones de +20 MB con carga instantánea al abrir la app y guardado automático en segundo plano.<br />
-                  • <strong>Exportación por Blob + Compresión nativa GZIP (<code>.json.gz</code>)</strong>: serialización compacta con ahorro del 80-85% y 3 modalidades de exportación e importación inteligente.
+                  • <strong>Almacenamiento persistente 100% en IndexedDB</strong> sin límite de 5 MB y exportación compacta GZIP (<code>.json.gz</code>) con barra de progreso.
                 </p>
               </div>
 
@@ -4009,7 +4071,7 @@ export default function App() {
 
             <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
               <span className="text-[11px] font-mono text-slate-400">
-                Versión 3.9.0 · Simulador C1 AGE & Comunidad de Madrid
+                Versión 4.0.0 · Simulador C1 AGE & Comunidad de Madrid
               </span>
               <button
                 type="button"

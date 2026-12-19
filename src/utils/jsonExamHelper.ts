@@ -1962,6 +1962,84 @@ export function calcularResultadoExamenConReservas(
   };
 }
 
+export interface EvaluacionAptoExamen {
+  esApto: boolean;
+  /** Porcentaje real sobre 100 basado en PD / preguntas evaluadas (0..100) */
+  porcentaje: number;
+  /** Escala oficial de PT: 50 para supuestos prácticos, 100 para tests */
+  escalaPT: 50 | 100;
+  /** Corte mínimo de aprobado (50%): 25 PT en supuestos, 50 PT en tests */
+  umbralCortePT: 25 | 50;
+  /** PT corregida en su escala oficial (50 para supuesto, 100 para test) */
+  ptVisual: number;
+  /** PT normalizada sobre 100 para comparativas y medias mixtas */
+  ptNormalizado100: number;
+  /** Total de preguntas efectivamente evaluadas */
+  totalEvaluadas: number;
+}
+
+/**
+ * Calcula de forma canónica si un examen es APTO o NO APTO:
+ * - Un examen (test o supuesto) SOLO es APTO si alcanza al menos el 50% de la puntuación máxima
+ *   (equivale a PT >= 50/100 en tests y PT >= 25/50 en supuestos).
+ * - Evita falsos positivos cuando un test sobre 100 (ej. 45.00 / 100 = 45%) se comparaba con >= 25.
+ */
+export function obtenerEvaluacionAptoExamen(
+  examen?: Partial<ExamenCompleto> | null
+): EvaluacionAptoExamen | null {
+  if (!examen || !examen.resultado) return null;
+  const res = examen.resultado;
+  const esSupuesto = examen.tipo === 'supuesto';
+  const escalaPT: 50 | 100 = esSupuesto ? 50 : 100;
+  const umbralCortePT: 25 | 50 = esSupuesto ? 25 : 50;
+
+  const aciertos = Number(res.aciertos) || 0;
+  const fallos = Number(res.fallos) || 0;
+  const blancos = Number(res.blancos) || 0;
+  const sumaDesglose = aciertos + fallos + blancos;
+
+  const totalEvaluadas =
+    (typeof res.preguntasEvaluadasTotal === 'number' && res.preguntasEvaluadasTotal > 0
+      ? res.preguntasEvaluadasTotal
+      : 0) ||
+    sumaDesglose ||
+    (examen.preguntas?.filter((p) => !p.esReserva && !p.esAnulada).length || 0) ||
+    (examen.preguntas?.length || 0);
+
+  const ptRaw = Number(res.puntuacionTransformada) || 0;
+  const pdRaw = Number(res.puntuacionDirecta) || 0;
+
+  // Calcular porcentaje real con máxima precisión (evitando sesgos por redondeo o escala)
+  let porcentajeBruto: number;
+  if (totalEvaluadas > 0 && sumaDesglose > 0) {
+    const pdExacto = Math.max(0, aciertos - fallos / 3);
+    porcentajeBruto = (pdExacto / totalEvaluadas) * 100;
+  } else if (totalEvaluadas > 0) {
+    porcentajeBruto = (Math.max(0, pdRaw) / totalEvaluadas) * 100;
+  } else {
+    porcentajeBruto = (Math.max(0, ptRaw) / escalaPT) * 100;
+  }
+
+  const porcentaje = parseFloat(Math.max(0, Math.min(100, porcentajeBruto)).toFixed(2));
+  const esApto = porcentaje >= 50 - 1e-6;
+
+  // Si un supuesto antiguo guardó PT sobre 100 por error (> 50.01), normalizamos a su escala real /50
+  const ptVisual =
+    esSupuesto && ptRaw > 50.01
+      ? parseFloat(((porcentaje / 100) * 50).toFixed(2))
+      : parseFloat(Math.max(0, ptRaw).toFixed(2));
+
+  return {
+    esApto,
+    porcentaje,
+    escalaPT,
+    umbralCortePT,
+    ptVisual,
+    ptNormalizado100: porcentaje,
+    totalEvaluadas,
+  };
+}
+
 /**
  * Parser para archivos de texto (.txt) que distingue con rigor:
  * - Un TEST NORMAL (unitario) donde las preguntas comienzan de forma directa o

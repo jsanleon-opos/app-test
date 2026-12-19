@@ -16,12 +16,16 @@ import {
   CATEGORIAS_EXAMEN_INFO,
   AMBITOS_INFO,
   deducirCategoriaExamen,
+  obtenerEvaluacionAptoExamen,
 } from '../utils/jsonExamHelper';
+import { CategoriaTemarioId } from '../utils/tematicaClassifier';
+import { GraficoEvolucionAreasTematicas } from './GraficoEvolucionAreasTematicas';
 
 interface SeccionAnaliticaKPIsProps {
   examenes: ExamenCompleto[];
   onCargarExamen?: (examen: ExamenCompleto) => void;
   onIrAGenerador?: () => void;
+  onFiltrarHistorialPorTematica?: (categoriaId: CategoriaTemarioId) => void;
 }
 
 interface ConvocatoriaOficialHistorica {
@@ -218,6 +222,7 @@ export const SeccionAnaliticaKPIs: React.FC<SeccionAnaliticaKPIsProps> = ({
   examenes,
   onCargarExamen,
   onIrAGenerador,
+  onFiltrarHistorialPorTematica,
 }) => {
   // Filtro de ámbito y tipo general
   const [filtroTipo, setFiltroTipo] = useState<'todos' | 'unitario' | 'supuesto'>('todos');
@@ -345,7 +350,7 @@ export const SeccionAnaliticaKPIs: React.FC<SeccionAnaliticaKPIsProps> = ({
           blancos: res.blancos,
           penalizacion,
           duracionSegundos: res.duracionSegundos || 0,
-          superaCorteOficial: res.superaCorte,
+          superaCorteOficial: obtenerEvaluacionAptoExamen(ex)?.esApto ?? res.superaCorte,
           examenRef: ex,
         };
       })
@@ -2101,6 +2106,15 @@ export const SeccionAnaliticaKPIs: React.FC<SeccionAnaliticaKPIsProps> = ({
           )}
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* 3º GRÁFICO: EVOLUCIÓN POR ÁREAS TEMÁTICAS C1 (LEYES E INFORMÁTICA)        */}
+      {/* ========================================================================= */}
+      <GraficoEvolucionAreasTematicas
+        examenes={examenesFiltrados.map((e) => e.examenRef)}
+        onCargarExamen={onCargarExamen}
+        onFiltrarHistorialPorTematica={onFiltrarHistorialPorTematica}
+      />
 
       {/* ========================================================================= */}
       {/* SECCIÓN INFERIOR (INTACTA SEGÚN REQUERIMIENTO): CORTE PROPIO Y TABLA CPS  */}
