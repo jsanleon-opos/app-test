@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { ExamenCompleto, CategoriaExamen, ConvocatoriaAmbito, PreguntaExamen, TipoPrueba } from '../types';
+import { ExamenCompleto, CategoriaExamen, ConvocatoriaAmbito, PreguntaExamen, TipoPrueba, UsoModuloRegistrado } from '../types';
 import { EXAMENES_PRECARGADOS_OFICIALES, PLANTILLA_JSON_EJEMPLO } from '../constants/boeData';
 import {
   parsearTextoOArchivoJSON,
@@ -23,6 +23,10 @@ import {
   LIMITES_UNIFICACION,
   aNumeroRomano,
   construirTituloUnificacionPorDefecto,
+  calcularNotaNetaModulo,
+  calcularDiasDesdeFechaUso,
+  formatearFechaCortaUso,
+  obtenerUltimoUsoModulo,
 } from '../utils/jsonExamHelper';
 import {
   leerArchivoTextoOGzip,
@@ -57,6 +61,7 @@ interface OfficialJsonImporterProps {
   onCambiarLeyesExamen?: (examenId: string, nuevasLeyes: string[]) => void;
   onRenombrarExamen?: (examenId: string, tituloActual: string) => void;
   onToggleImportanteExamen?: (examenId: string) => void;
+  onActualizarUsosModulo?: (examenId: string, nuevosUsos: UsoModuloRegistrado[]) => void;
   examenesEliminadosIds?: string[];
   historialPruebas?: ExamenCompleto[];
   onVerHistorialDeTest?: (testBaseId: string) => void;
@@ -160,6 +165,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   onCambiarLeyesExamen,
   onRenombrarExamen,
   onToggleImportanteExamen,
+  onActualizarUsosModulo,
   examenesEliminadosIds = [],
   historialPruebas = [],
   onVerHistorialDeTest,
@@ -249,6 +255,19 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     tituloEditadoManualmente: boolean;
     incluirReservas: boolean;
   } | null>(null);
+
+  // Trazabilidad de módulos usados (control informativo del banco + filtro rápido en unificador)
+  const [filtroUsoModulo, setFiltroUsoModulo] = useState<'todos' | 'sin_usar' | 'usados'>('todos');
+  const [moduloGestionUsosId, setModuloGestionUsosId] = useState<string | null>(null);
+  const [editandoUsoId, setEditandoUsoId] = useState<string | null>(null);
+  const [usoReferencia, setUsoReferencia] = useState('');
+  const [usoFecha, setUsoFecha] = useState(() => new Date().toISOString().split('T')[0]);
+  const [usoAciertos, setUsoAciertos] = useState<string>('0');
+  const [usoFallos, setUsoFallos] = useState<string>('0');
+  const [usoBlancos, setUsoBlancos] = useState<string>('0');
+  const [usoModoNotaDirecta, setUsoModoNotaDirecta] = useState(false);
+  const [usoNotaDirecta, setUsoNotaDirecta] = useState<string>('');
+  const [usoComentario, setUsoComentario] = useState('');
 
   const procesarTextoJSON = (texto: string) => {
     setErrorValidacion(null);
@@ -924,6 +943,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
       setModoUnificar(false);
       setIdsParaUnificar([]);
       setModalUnificar(null);
+      setFiltroUsoModulo('todos');
       return;
     }
     let tipoInicial: TipoPrueba = 'supuesto';
@@ -1097,6 +1117,13 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
       lista = lista.filter((ex) => Boolean(ex.importante));
     }
 
+    // 5C. Filtro de trazabilidad de uso de módulos (Todos / Sin usar / Usados)
+    if (filtroUsoModulo === 'sin_usar') {
+      lista = lista.filter((ex) => !ex.usosRegistrados || ex.usosRegistrados.length === 0);
+    } else if (filtroUsoModulo === 'usados') {
+      lista = lista.filter((ex) => Boolean(ex.usosRegistrados && ex.usosRegistrados.length > 0));
+    }
+
     // 6. Ordenación
     lista.sort((a, b) => {
       let valA: any = '';
@@ -1132,11 +1159,164 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     });
 
     return lista;
-  }, [todosLosExamenes, modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, columnaOrden, direccionOrden]);
+  }, [todosLosExamenes, modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, filtroUsoModulo, columnaOrden, direccionOrden]);
+
+  const conteoUsoUnificar = useMemo(() => {
+    const base =
+      modoUnificar && filtrarPorTipoEnUnificacion
+        ? todosLosExamenes.filter(
+            (ex) => (ex.tipo === 'supuesto' ? 'supuesto' : 'unitario') === tipoUnificar
+          )
+        : todosLosExamenes;
+    const usados = base.filter((ex) => Boolean(ex.usosRegistrados && ex.usosRegistrados.length > 0)).length;
+    return {
+      todos: base.length,
+      sinUsar: base.length - usados,
+      usados,
+    };
+  }, [todosLosExamenes, modoUnificar, filtrarPorTipoEnUnificacion, tipoUnificar]);
+
+  const moduloGestionUsos = useMemo(
+    () => (moduloGestionUsosId ? todosLosExamenes.find((ex) => ex.id === moduloGestionUsosId) || null : null),
+    [moduloGestionUsosId, todosLosExamenes]
+  );
+
+  const resetFormularioUsoManual = (examenObjetivo?: ExamenCompleto | null) => {
+    setEditandoUsoId(null);
+    setUsoReferencia('');
+    setUsoFecha(new Date().toISOString().split('T')[0]);
+    setUsoAciertos('0');
+    setUsoFallos('0');
+    const totalOrd = examenObjetivo ? examenObjetivo.preguntas.filter((p) => !p.esReserva).length : 0;
+    setUsoBlancos(String(totalOrd));
+    setUsoModoNotaDirecta(false);
+    setUsoNotaDirecta('');
+    setUsoComentario('');
+  };
+
+  const abrirModalUsosModulo = (examenObjetivo: ExamenCompleto) => {
+    setModuloGestionUsosId(examenObjetivo.id);
+    resetFormularioUsoManual(examenObjetivo);
+  };
+
+  const iniciarEdicionUsoManual = (uso: UsoModuloRegistrado) => {
+    setEditandoUsoId(uso.id);
+    setUsoReferencia(uso.referencia || '');
+    setUsoFecha(uso.fecha || new Date().toISOString().split('T')[0]);
+    setUsoAciertos(String(uso.aciertos ?? 0));
+    setUsoFallos(String(uso.fallos ?? 0));
+    setUsoBlancos(String(uso.blancos ?? 0));
+    const notaCalculada = calcularNotaNetaModulo(uso.aciertos ?? 0, uso.fallos ?? 0);
+    const difiereNota = Math.abs(notaCalculada - (uso.notaNeta ?? 0)) > 0.015;
+    setUsoModoNotaDirecta(difiereNota);
+    setUsoNotaDirecta(difiereNota ? String(uso.notaNeta) : '');
+    setUsoComentario(uso.comentario || '');
+  };
+
+  const guardarUsoManualModulo = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moduloGestionUsos || !onActualizarUsosModulo) return;
+
+    const aciertos = Math.max(0, Math.round(Number(usoAciertos) || 0));
+    const fallos = Math.max(0, Math.round(Number(usoFallos) || 0));
+    const blancos = Math.max(0, Math.round(Number(usoBlancos) || 0));
+    const totalOrdModulo = moduloGestionUsos.preguntas.filter((p) => !p.esReserva).length;
+    const totalPreguntas = aciertos + fallos + blancos > 0 ? aciertos + fallos + blancos : totalOrdModulo;
+    const notaDirectaParsed = Number(String(usoNotaDirecta).replace(',', '.'));
+    const notaNeta =
+      usoModoNotaDirecta && Number.isFinite(notaDirectaParsed)
+        ? Number(notaDirectaParsed.toFixed(2))
+        : calcularNotaNetaModulo(aciertos, fallos);
+
+    const referenciaLimpia = usoReferencia.trim() || 'Repaso manual';
+    const fechaLimpia = usoFecha.trim() || new Date().toISOString().split('T')[0];
+    const comentarioLimpio = usoComentario.trim();
+
+    const nuevoRegistro: UsoModuloRegistrado = {
+      id: editandoUsoId || `uso-manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      origen: 'manual',
+      referencia: referenciaLimpia,
+      fecha: fechaLimpia,
+      aciertos,
+      fallos,
+      blancos,
+      notaNeta,
+      totalPreguntas,
+      ...(comentarioLimpio ? { comentario: comentarioLimpio } : {}),
+    };
+
+    const actuales = Array.isArray(moduloGestionUsos.usosRegistrados)
+      ? moduloGestionUsos.usosRegistrados
+      : [];
+    const actualizados = editandoUsoId
+      ? actuales.map((u) => (u.id === editandoUsoId ? nuevoRegistro : u))
+      : [...actuales, nuevoRegistro];
+
+    onActualizarUsosModulo(moduloGestionUsos.id, actualizados);
+    resetFormularioUsoManual(moduloGestionUsos);
+  };
+
+  const eliminarUsoRegistradoModulo = (usoId: string) => {
+    if (!moduloGestionUsos || !onActualizarUsosModulo) return;
+    const actuales = Array.isArray(moduloGestionUsos.usosRegistrados)
+      ? moduloGestionUsos.usosRegistrados
+      : [];
+    const filtrados = actuales.filter((u) => u.id !== usoId);
+    onActualizarUsosModulo(moduloGestionUsos.id, filtrados);
+    if (editandoUsoId === usoId) {
+      resetFormularioUsoManual(moduloGestionUsos);
+    }
+  };
+
+  const renderInsigniaUsoModulo = (ex: ExamenCompleto) => {
+    const listaUsos = Array.isArray(ex.usosRegistrados) ? ex.usosRegistrados : [];
+    const ultimo = obtenerUltimoUsoModulo(ex);
+    const esTransversalContenedor = Boolean(ex.modulosOrigen && ex.modulosOrigen.length > 0);
+
+    if (ultimo) {
+      const dias = calcularDiasDesdeFechaUso(ultimo.fecha);
+      const etiquetaDias = dias === null ? '' : dias === 0 ? 'hoy' : `hace ${dias}d`;
+      const notaFmt = ultimo.notaNeta.toFixed(2).replace('.', ',');
+      const totalRef = ultimo.totalPreguntas || ex.preguntas.filter((p) => !p.esReserva).length;
+      const fechaCorta = formatearFechaCortaUso(ultimo.fecha);
+      return (
+        <button
+          type="button"
+          onClick={() => abrirModalUsosModulo(ex)}
+          className="px-2 py-0.2 rounded text-[9px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/70 transition-colors inline-flex items-center gap-1 cursor-pointer shadow-2xs"
+          title={`Último uso (${ultimo.origen === 'transversal' ? 'Transversal automático' : 'Manual'}): ${ultimo.referencia} · +${ultimo.aciertos}/-${ultimo.fallos}/${ultimo.blancos} bl. (${notaFmt}/${totalRef}). Clic para ver o gestionar usos.`}
+        >
+          <i className="fa-solid fa-bookmark text-[8px] text-amber-600 dark:text-amber-400"></i>
+          <span>
+            Usado{listaUsos.length > 1 ? ` ×${listaUsos.length}` : ''} · {notaFmt}/{totalRef} · {fechaCorta}
+            {etiquetaDias ? ` · ${etiquetaDias}` : ''}
+          </span>
+        </button>
+      );
+    }
+
+    if (esTransversalContenedor) return null;
+
+    return (
+      <button
+        type="button"
+        onClick={() => abrirModalUsosModulo(ex)}
+        className={`px-1.5 py-0.2 rounded text-[9px] font-bold border transition-colors inline-flex items-center gap-1 cursor-pointer ${
+          modoUnificar
+            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100'
+            : 'bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+        title="Sin usos registrados en transversales ni manuales · Clic para registrar un uso manual"
+      >
+        <i className="fa-regular fa-circle-check text-[8px]"></i>
+        <span>Sin usar</span>
+      </button>
+    );
+  };
 
   React.useEffect(() => {
     setPaginaActual(1);
-  }, [modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, columnaOrden, direccionOrden]);
+  }, [modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, filtroUsoModulo, columnaOrden, direccionOrden]);
 
   const totalPaginas = Math.max(1, Math.ceil(examenesFiltradosYOrdenados.length / REGISTROS_POR_PAGINA));
 
@@ -1885,15 +2065,56 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                 </span>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-[11px] font-bold text-amber-950 dark:text-amber-200 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={incluirReservasUnificacion}
-                  onChange={(e) => setIncluirReservasUnificacion(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-amber-400 accent-amber-600 cursor-pointer"
-                />
-                <span>Incluir preguntas de reserva (opcional, máx. {limitesUnificacionActual.maxReservas})</span>
-              </label>
+              <div className="flex items-center gap-2.5 flex-wrap justify-end">
+                {/* Filtro rápido de trazabilidad de módulos para montar transversales a ciegas */}
+                <div className="inline-flex items-center bg-white/90 dark:bg-slate-900 p-0.5 rounded-lg border border-amber-300 dark:border-amber-700 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setFiltroUsoModulo('todos')}
+                    className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                      filtroUsoModulo === 'todos'
+                        ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Todos ({conteoUsoUnificar.todos})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroUsoModulo('sin_usar')}
+                    className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                      filtroUsoModulo === 'sin_usar'
+                        ? 'bg-emerald-600 text-white shadow-2xs'
+                        : 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
+                    }`}
+                    title="Mostrar únicamente módulos sin usos registrados"
+                  >
+                    Sin usar ({conteoUsoUnificar.sinUsar})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroUsoModulo('usados')}
+                    className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                      filtroUsoModulo === 'usados'
+                        ? 'bg-amber-600 text-white shadow-2xs'
+                        : 'text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                    }`}
+                    title="Mostrar módulos con al menos un uso registrado"
+                  >
+                    Usados ({conteoUsoUnificar.usados})
+                  </button>
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-[11px] font-bold text-amber-950 dark:text-amber-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={incluirReservasUnificacion}
+                    onChange={(e) => setIncluirReservasUnificacion(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-amber-400 accent-amber-600 cursor-pointer"
+                  />
+                  <span>Incluir preguntas de reserva (opcional, máx. {limitesUnificacionActual.maxReservas})</span>
+                </label>
+              </div>
             </div>
 
             {resumenSeleccionUnificar.excedeRes && (
@@ -2194,6 +2415,20 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                                   <i className="fa-solid fa-key text-[8px] text-emerald-600"></i>
                                   <span>Editar respuestas</span>
                                 </button>
+
+                                {renderInsigniaUsoModulo(item)}
+
+                                {onActualizarUsosModulo && (
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirModalUsosModulo(item)}
+                                    className="px-2 py-0.2 rounded text-[9px] font-bold bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/70 transition-colors inline-flex items-center gap-1 cursor-pointer shadow-2xs"
+                                    title="Registrar uso manual o consultar historial de usos del módulo (no altera estadísticas globales)"
+                                  >
+                                    <i className="fa-solid fa-clipboard-check text-[8px] text-teal-600 dark:text-teal-400"></i>
+                                    <span>Marcar uso / Nota</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -2606,6 +2841,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                           </>
                         );
                       })()}
+                      {renderInsigniaUsoModulo(ex)}
                     </div>
 
                     {ex.contextoCaso && (
@@ -2627,6 +2863,17 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      {onActualizarUsosModulo && (
+                        <button
+                          type="button"
+                          onClick={() => abrirModalUsosModulo(ex)}
+                          className="h-7 px-2 rounded-lg text-teal-700 dark:text-teal-300 bg-teal-50/80 dark:bg-teal-950/50 hover:bg-teal-100 border border-teal-300 dark:border-teal-800 flex items-center gap-1 text-[9.5px] font-bold transition-colors cursor-pointer"
+                          title="Registrar uso manual o consultar historial de usos del módulo (no altera estadísticas globales)"
+                        >
+                          <i className="fa-solid fa-clipboard-check text-[9px] text-teal-600 dark:text-teal-400"></i>
+                          <span>Uso / Nota</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => abrirEditorRespuestas(ex, 'banco')}
@@ -4205,6 +4452,284 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                   <i className="fa-solid fa-code-merge"></i>
                   <span>Crear {esSupuestoModal ? 'supuesto' : 'test'} unificado</span>
                 </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL DE TRAZABILIDAD DE USOS DEL MÓDULO (CONTROL INFORMATIVO DEL BANCO) */}
+      {moduloGestionUsos && (() => {
+        const listaUsos = [...(moduloGestionUsos.usosRegistrados || [])].sort((a, b) =>
+          (b.fecha || '').localeCompare(a.fecha || '')
+        );
+        const aciertosNum = Math.max(0, Math.round(Number(usoAciertos) || 0));
+        const fallosNum = Math.max(0, Math.round(Number(usoFallos) || 0));
+        const blancosNum = Math.max(0, Math.round(Number(usoBlancos) || 0));
+        const totalOrdModulo = moduloGestionUsos.preguntas.filter((p) => !p.esReserva).length;
+        const totalPreview = aciertosNum + fallosNum + blancosNum > 0 ? aciertosNum + fallosNum + blancosNum : totalOrdModulo;
+        const notaDirectaNum = Number(String(usoNotaDirecta).replace(',', '.'));
+        const notaPreview =
+          usoModoNotaDirecta && Number.isFinite(notaDirectaNum)
+            ? Number(notaDirectaNum.toFixed(2))
+            : calcularNotaNetaModulo(aciertosNum, fallosNum);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+              {/* Cabecera */}
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3 shrink-0">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0 shadow-xs mt-0.5">
+                    <i className="fa-solid fa-clipboard-check text-sm"></i>
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black text-slate-900 dark:text-white leading-snug truncate">
+                      Trazabilidad de usos · {moduloGestionUsos.titulo}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Control interno del banco ({totalOrdModulo} preg. ordinarias). No crea intentos ni altera estadísticas globales.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModuloGestionUsosId(null);
+                    setEditandoUsoId(null);
+                  }}
+                  className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
+                  title="Cerrar"
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+
+              <div className="space-y-4 overflow-y-auto pr-1 flex-1">
+                {/* Formulario de registro / edición manual */}
+                <form
+                  onSubmit={guardarUsoManualModulo}
+                  className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                      {editandoUsoId ? 'Editar registro manual' : 'Registrar uso manual'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800 text-[11px] font-mono font-black text-teal-800 dark:text-teal-200">
+                      Nota neta: {notaPreview.toFixed(2).replace('.', ',')} / {totalPreview}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                        Referencia / Etiqueta
+                      </label>
+                      <input
+                        type="text"
+                        value={usoReferencia}
+                        onChange={(e) => setUsoReferencia(e.target.value)}
+                        placeholder="Ej. Transversal 001, Repaso en papel..."
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                        Fecha
+                      </label>
+                      <input
+                        type="date"
+                        value={usoFecha}
+                        onChange={(e) => setUsoFecha(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400 mb-1">
+                        Aciertos
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={200}
+                        value={usoAciertos}
+                        onChange={(e) => setUsoAciertos(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 mb-1">
+                        Fallos (-1/3)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={200}
+                        value={usoFallos}
+                        onChange={(e) => setUsoFallos(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                        Blancos
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={200}
+                        value={usoBlancos}
+                        onChange={(e) => setUsoBlancos(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={usoModoNotaDirecta}
+                        onChange={(e) => setUsoModoNotaDirecta(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded accent-teal-600 cursor-pointer"
+                      />
+                      <span>Introducir nota neta directa (opcional)</span>
+                    </label>
+                    {usoModoNotaDirecta && (
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={usoNotaDirecta}
+                        onChange={(e) => setUsoNotaDirecta(e.target.value)}
+                        placeholder="Ej. 3,67"
+                        className="w-28 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-teal-400 dark:border-teal-700 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      Comentario / Nota libre (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={usoComentario}
+                      onChange={(e) => setUsoComentario(e.target.value)}
+                      placeholder="Ej. Fallo tonto en plazo de recurso, repetir en 2 semanas..."
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-500"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    {editandoUsoId && (
+                      <button
+                        type="button"
+                        onClick={() => resetFormularioUsoManual(moduloGestionUsos)}
+                        className="py-1.5 px-3 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 cursor-pointer"
+                      >
+                        Cancelar edición
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="py-1.5 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-black shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <i className={`fa-solid ${editandoUsoId ? 'fa-floppy-disk' : 'fa-plus'}`}></i>
+                      <span>{editandoUsoId ? 'Guardar cambios' : 'Registrar uso manual'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                {/* Listado de usos registrados */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      Historial de usos de este módulo ({listaUsos.length})
+                    </h4>
+                  </div>
+
+                  {listaUsos.length === 0 ? (
+                    <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
+                      Este módulo figura como <strong>Sin usar</strong>. Se marcará automáticamente al completar un transversal que lo incluya, o puedes registrarlo manualmente arriba.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {listaUsos.map((uso) => {
+                        const dias = calcularDiasDesdeFechaUso(uso.fecha);
+                        const etiquetaDias = dias === null ? '' : dias === 0 ? 'hoy' : `hace ${dias}d`;
+                        const esManual = uso.origen === 'manual';
+                        return (
+                          <div
+                            key={uso.id}
+                            className={`p-3 rounded-xl border flex items-start justify-between gap-3 ${
+                              editandoUsoId === uso.id
+                                ? 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-400 dark:border-teal-600'
+                                : 'bg-white dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                                    esManual
+                                      ? 'bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-200 border border-teal-300 dark:border-teal-700'
+                                      : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200 border border-indigo-300 dark:border-indigo-700'
+                                  }`}
+                                >
+                                  {esManual ? 'Manual' : 'Transversal'}
+                                </span>
+                                <span className="text-xs font-bold text-slate-900 dark:text-white break-words">
+                                  {uso.referencia}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono">
+                                <span className="font-black text-amber-700 dark:text-amber-300">
+                                  {uso.notaNeta.toFixed(2).replace('.', ',')} / {uso.totalPreguntas}
+                                </span>
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  (+{uso.aciertos} / -{uso.fallos} / {uso.blancos} bl.)
+                                </span>
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  · {formatearFechaCortaUso(uso.fecha)}
+                                  {etiquetaDias ? ` (${etiquetaDias})` : ''}
+                                </span>
+                              </div>
+                              {uso.comentario && (
+                                <p className="text-[11px] text-slate-600 dark:text-slate-300 italic">
+                                  “{uso.comentario}”
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {esManual && (
+                                <button
+                                  type="button"
+                                  onClick={() => iniciarEdicionUsoManual(uso)}
+                                  className="h-7 w-7 rounded-lg text-slate-500 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/50 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-[11px] cursor-pointer"
+                                  title="Editar registro manual"
+                                >
+                                  <i className="fa-solid fa-pen"></i>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => eliminarUsoRegistradoModulo(uso.id)}
+                                className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-[11px] cursor-pointer"
+                                title={esManual ? 'Eliminar registro manual' : 'Eliminar registro de trazabilidad'}
+                              >
+                                <i className="fa-solid fa-trash-can"></i>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

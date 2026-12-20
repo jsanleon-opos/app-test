@@ -16,6 +16,8 @@ import {
   NormaLegislacionItem,
   ProgresoTemaUsuario,
   NotasNormaUsuario,
+  UsoModuloRegistrado,
+  ModuloOrigenUnificado,
 } from '../types';
 import {
   esNormaGenerica,
@@ -1079,6 +1081,12 @@ export function validarYConvertirJSON(
     anotaciones,
     resultado: resultadoFinal,
     importante: typeof obj.importante === 'boolean' ? obj.importante : undefined,
+    usosRegistrados: Array.isArray(obj.usosRegistrados)
+      ? normalizarUsosRegistradosModulo(obj.usosRegistrados)
+      : undefined,
+    modulosOrigen: Array.isArray(obj.modulosOrigen)
+      ? normalizarModulosOrigenUnificado(obj.modulosOrigen)
+      : undefined,
   };
 }
 
@@ -1573,6 +1581,22 @@ export function unificarExamenes(
   const prefijoId = tipo === 'supuesto' ? 'SUP-UNIF' : 'TEST-UNIF';
   const idUnico = `${prefijoId}-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
+  const modulosOrigen: ModuloOrigenUnificado[] = bloques
+    .map((b, idx) => ({
+      moduloId: b.examen.id,
+      titulo: b.examen.titulo,
+      inicioPregunta: rangosPorBloque[idx].inicio,
+      finPregunta: rangosPorBloque[idx].fin,
+      cantidad: rangosPorBloque[idx].cantidad,
+    }))
+    .filter((m) => m.cantidad > 0)
+    .map(({ moduloId, titulo, inicioPregunta, finPregunta }) => ({
+      moduloId,
+      titulo,
+      inicioPregunta,
+      finPregunta,
+    }));
+
   return {
     id: idUnico,
     titulo: tituloFinal,
@@ -1586,6 +1610,7 @@ export function unificarExamenes(
     ...(contextoCasoUnificado ? { contextoCaso: contextoCasoUnificado } : {}),
     leyesBOEAplicadas,
     preguntas: preguntasUnificadas,
+    ...(modulosOrigen.length > 0 ? { modulosOrigen } : {}),
   };
 }
 
@@ -1601,6 +1626,263 @@ export function unificarDosSupuestos(
     tituloPersonalizado,
     incluirReservas: true,
   });
+}
+
+// ============================================================================
+// TRAZABILIDAD DE MÓDULOS USADOS (AUTOMÁTICA EN TRANSVERSALES + MANUAL)
+// Regla crítica: solo actualiza metadatos informativos en `usosRegistrados` del
+// Banco de Exámenes; NUNCA crea intentos ni altera estadísticas globales.
+// ============================================================================
+
+export function calcularNotaNetaModulo(aciertos: number, fallos: number): number {
+  const a = Number.isFinite(aciertos) ? Math.max(0, aciertos) : 0;
+  const f = Number.isFinite(fallos) ? Math.max(0, fallos) : 0;
+  return Number((a - f / 3).toFixed(2));
+}
+
+export function normalizarUsosRegistradosModulo(raw: unknown): UsoModuloRegistrado[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const limpios: UsoModuloRegistrado[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const u = item as Record<string, any>;
+    const aciertos = Number.isFinite(Number(u.aciertos)) ? Math.max(0, Math.round(Number(u.aciertos))) : 0;
+    const fallos = Number.isFinite(Number(u.fallos)) ? Math.max(0, Math.round(Number(u.fallos))) : 0;
+    const blancos = Number.isFinite(Number(u.blancos)) ? Math.max(0, Math.round(Number(u.blancos))) : 0;
+    const totalCalculado = aciertos + fallos + blancos;
+    const totalPreguntas =
+      Number.isFinite(Number(u.totalPreguntas)) && Number(u.totalPreguntas) > 0
+        ? Math.round(Number(u.totalPreguntas))
+        : totalCalculado;
+    const notaNeta = Number.isFinite(Number(u.notaNeta))
+      ? Number(Number(u.notaNeta).toFixed(2))
+      : calcularNotaNetaModulo(aciertos, fallos);
+    const fechaRaw = typeof u.fecha === 'string' && u.fecha.trim() ? u.fecha.trim().slice(0, 10) : new Date().toISOString().split('T')[0];
+    limpios.push({
+      id: typeof u.id === 'string' && u.id.trim() ? u.id.trim() : `uso-${Date.now()}-${limpios.length}`,
+      origen: u.origen === 'transversal' ? 'transversal' : 'manual',
+      referencia: typeof u.referencia === 'string' && u.referencia.trim() ? u.referencia.trim() : 'Uso registrado',
+      fecha: fechaRaw,
+      aciertos,
+      fallos,
+      blancos,
+      notaNeta,
+      totalPreguntas,
+      ...(typeof u.comentario === 'string' && u.comentario.trim() ? { comentario: u.comentario.trim() } : {}),
+    });
+  }
+  return limpios.length > 0 ? limpios : undefined;
+}
+
+export function normalizarModulosOrigenUnificado(raw: unknown): ModuloOrigenUnificado[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const limpios: ModuloOrigenUnificado[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, any>;
+    const moduloId = typeof m.moduloId === 'string' ? m.moduloId.trim() : '';
+    const inicioPregunta = Number(m.inicioPregunta);
+    const finPregunta = Number(m.finPregunta);
+    if (!moduloId || !Number.isFinite(inicioPregunta) || !Number.isFinite(finPregunta) || finPregunta < inicioPregunta) {
+      continue;
+    }
+    limpios.push({
+      moduloId,
+      titulo: typeof m.titulo === 'string' && m.titulo.trim() ? m.titulo.trim() : moduloId,
+      inicioPregunta: Math.round(inicioPregunta),
+      finPregunta: Math.round(finPregunta),
+    });
+  }
+  return limpios.length > 0 ? limpios : undefined;
+}
+
+export function calcularDiasDesdeFechaUso(fechaISO?: string, referenciaHoy?: Date): number | null {
+  if (!fechaISO || typeof fechaISO !== 'string') return null;
+  const match = fechaISO.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const fechaUso = new Date(y, m - 1, d);
+  if (Number.isNaN(fechaUso.getTime())) return null;
+  const hoy = referenciaHoy ? new Date(referenciaHoy) : new Date();
+  const hoyMedianoche = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const diffMs = hoyMedianoche.getTime() - fechaUso.getTime();
+  return Math.max(0, Math.round(diffMs / 86400000));
+}
+
+export function formatearFechaCortaUso(fechaISO?: string): string {
+  if (!fechaISO || typeof fechaISO !== 'string') return '';
+  const match = fechaISO.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return fechaISO;
+  return `${match[3]}/${match[2]}/${match[1].slice(2)}`;
+}
+
+export function obtenerUltimoUsoModulo(
+  examen: Pick<ExamenCompleto, 'usosRegistrados'> | undefined | null
+): UsoModuloRegistrado | null {
+  const lista = examen?.usosRegistrados;
+  if (!Array.isArray(lista) || lista.length === 0) return null;
+  // Ordenar por fecha más reciente; en empate, conservar el último añadido
+  let ultimo = lista[0];
+  for (let i = 1; i < lista.length; i++) {
+    const actual = lista[i];
+    if ((actual.fecha || '') >= (ultimo.fecha || '')) {
+      ultimo = actual;
+    }
+  }
+  return ultimo;
+}
+
+/**
+ * Calcula los registros de uso parciales (aciertos, fallos, blancos, notaNeta)
+ * para cada módulo original incluido en un examen unificado / transversal evaluado.
+ */
+export function calcularUsosModulosDesdeTransversal(
+  transversal: ExamenCompleto
+): Array<{ moduloId: string; uso: UsoModuloRegistrado }> {
+  if (
+    !transversal ||
+    !transversal.resultado ||
+    !Array.isArray(transversal.modulosOrigen) ||
+    transversal.modulosOrigen.length === 0 ||
+    !Array.isArray(transversal.preguntas) ||
+    transversal.preguntas.length === 0
+  ) {
+    return [];
+  }
+
+  const mapaRespuestas = normalizarMapaRespuestas(
+    transversal.resultado.respuestasUsuario as Record<number | string, string>,
+    transversal.preguntas,
+    { referenciaResultado: transversal.resultado }
+  );
+
+  // Mapear preguntas ordinarias con su número correlativo 1-based e índice original
+  const ordinariasConIndice: Array<{ ordinal: number; idx: number; preg: PreguntaExamen }> = [];
+  let contadorOrdinal = 0;
+  transversal.preguntas.forEach((preg, idx) => {
+    if (!preg.esReserva) {
+      contadorOrdinal += 1;
+      ordinariasConIndice.push({ ordinal: contadorOrdinal, idx, preg });
+    }
+  });
+
+  const fechaRaw =
+    typeof transversal.resultado.fechaRealizacion === 'string' &&
+    /^\d{4}-\d{2}-\d{2}/.test(transversal.resultado.fechaRealizacion)
+      ? transversal.resultado.fechaRealizacion.slice(0, 10)
+      : transversal.fecha || new Date().toISOString().split('T')[0];
+
+  const resultados: Array<{ moduloId: string; uso: UsoModuloRegistrado }> = [];
+
+  for (const mod of transversal.modulosOrigen) {
+    const tramo = ordinariasConIndice.filter(
+      (item) => item.ordinal >= mod.inicioPregunta && item.ordinal <= mod.finPregunta
+    );
+    if (tramo.length === 0) continue;
+
+    let aciertos = 0;
+    let fallos = 0;
+    let blancos = 0;
+
+    for (const item of tramo) {
+      if (item.preg.esAnulada) continue;
+      const resp = mapaRespuestas[item.idx];
+      if (!resp) {
+        blancos += 1;
+        continue;
+      }
+      const opcionCorrecta = item.preg.opciones?.find(
+        (o) => o.esCorrecta === true || (o as any).esCorrecta === 'true'
+      );
+      const idCorrecta = opcionCorrecta?.id
+        ? opcionCorrecta.id.toString().trim().toUpperCase()
+        : '';
+      if (idCorrecta && resp === idCorrecta) {
+        aciertos += 1;
+      } else {
+        fallos += 1;
+      }
+    }
+
+    const totalPreguntas = aciertos + fallos + blancos || tramo.length;
+    const notaNeta = calcularNotaNetaModulo(aciertos, fallos);
+
+    resultados.push({
+      moduloId: mod.moduloId,
+      uso: {
+        id: `uso-transv-${transversal.id}-${mod.moduloId}`,
+        origen: 'transversal',
+        referencia: transversal.titulo || 'Transversal unificado',
+        fecha: fechaRaw,
+        aciertos,
+        fallos,
+        blancos,
+        notaNeta,
+        totalPreguntas,
+      },
+    });
+  }
+
+  return resultados;
+}
+
+/**
+ * Anexa o actualiza de forma idempotente los registros de uso en los módulos originales
+ * del Banco de Exámenes al completar un transversal. NUNCA crea intentos ni altera
+ * el historial de pruebas ni estadísticas globales.
+ */
+export function registrarUsosTransversalEnBanco(
+  bancoActual: ExamenCompleto[],
+  transversal: ExamenCompleto,
+  catalogoRespaldo?: ExamenCompleto[]
+): { bancoActualizado: ExamenCompleto[]; modulosActualizados: number } {
+  const usosCalculados = calcularUsosModulosDesdeTransversal(transversal);
+  if (usosCalculados.length === 0) {
+    return { bancoActualizado: bancoActual, modulosActualizados: 0 };
+  }
+
+  const mapaUsos = new Map<string, UsoModuloRegistrado>();
+  for (const item of usosCalculados) {
+    mapaUsos.set(item.moduloId, item.uso);
+  }
+
+  let modulosActualizados = 0;
+  const idsEncontrados = new Set<string>();
+
+  const bancoActualizado = bancoActual.map((ex) => {
+    const nuevoUso = mapaUsos.get(ex.id);
+    if (!nuevoUso) return ex;
+    idsEncontrados.add(ex.id);
+    modulosActualizados += 1;
+    const existentes = Array.isArray(ex.usosRegistrados) ? ex.usosRegistrados : [];
+    const sinDuplicado = existentes.filter((u) => u.id !== nuevoUso.id);
+    return {
+      ...ex,
+      usosRegistrados: [...sinDuplicado, nuevoUso],
+    };
+  });
+
+  // Si algún módulo origen provenía del catálogo precargado oficial aún no clonado en banco,
+  // lo incorporamos al banco únicamente con su traza informativa (sin resultado ni intento).
+  if (Array.isArray(catalogoRespaldo) && catalogoRespaldo.length > 0) {
+    for (const [moduloId, nuevoUso] of mapaUsos.entries()) {
+      if (idsEncontrados.has(moduloId)) continue;
+      const precargado = catalogoRespaldo.find((c) => c.id === moduloId);
+      if (!precargado) continue;
+      const existentes = Array.isArray(precargado.usosRegistrados) ? precargado.usosRegistrados : [];
+      const sinDuplicado = existentes.filter((u) => u.id !== nuevoUso.id);
+      bancoActualizado.push({
+        ...precargado,
+        resultado: undefined,
+        usosRegistrados: [...sinDuplicado, nuevoUso],
+      });
+      modulosActualizados += 1;
+    }
+  }
+
+  return { bancoActualizado, modulosActualizados };
 }
 
 export interface ParteContextoSupuesto {
@@ -4392,6 +4674,14 @@ export async function exportarExamenAJSON(
         ? examen.temasVinculados
         : undefined,
     importante: examen.importante ? true : undefined,
+    usosRegistrados:
+      Array.isArray(examen.usosRegistrados) && examen.usosRegistrados.length > 0
+        ? examen.usosRegistrados
+        : undefined,
+    modulosOrigen:
+      Array.isArray(examen.modulosOrigen) && examen.modulosOrigen.length > 0
+        ? examen.modulosOrigen
+        : undefined,
     preguntas: preguntasPreparadas.map((p) => {
       const recursos = obtenerRecursosArgumentacionDePregunta(p);
       return {

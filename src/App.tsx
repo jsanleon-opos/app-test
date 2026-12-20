@@ -9,6 +9,7 @@ import {
   NormaLegislacionItem,
   ProgresoTemaUsuario,
   NotasNormaUsuario,
+  UsoModuloRegistrado,
 } from './types';
 import { AITestGenerator } from './components/AITestGenerator';
 import { SeccionLegislacionYTemario } from './components/SeccionLegislacionYTemario';
@@ -58,6 +59,7 @@ import {
   AMBITOS_LISTA,
   AMBITOS_INFO,
   deducirCategoriaExamen,
+  registrarUsosTransversalEnBanco,
   guardarEnLocalStorageSeguro,
   guardarRecursosArgumentacionDePregunta,
   obtenerRecursosArgumentacionDePregunta,
@@ -357,10 +359,13 @@ export default function App() {
         setHistorialPruebas(updatedHistorial);
         guardarEnLocalStorageSeguro('c1_historial_pruebas', updatedHistorial);
 
-        // 2. Si NO es un test exclusivo de preguntas falladas o simulacro a medida, asegurar plantilla en el Banco de Exámenes
+        // 2. Actualizar Banco de Exámenes: asegurar plantilla si corresponde y registrar trazabilidad de módulos en transversales
+        let siguienteBanco = bancoExamenes;
+        let bancoModificado = false;
+
         if (!esExclusivoHistorial) {
           const baseId = nuevoExamen.testBaseId || nuevoExamen.id.replace(/-intento-\d+$/, '');
-          const yaEnBanco = bancoExamenes.some((b) => b.id === baseId || b.id === nuevoExamen.id);
+          const yaEnBanco = siguienteBanco.some((b) => b.id === baseId || b.id === nuevoExamen.id);
           if (!yaEnBanco) {
             const tituloBase = nuevoExamen.titulo.replace(/\s*\(Intento\s*\d+\)/i, '').trim();
             const plantillaBase: ExamenCompleto = {
@@ -369,10 +374,39 @@ export default function App() {
               titulo: tituloBase,
               resultado: undefined,
             };
-            const updatedBanco = [plantillaBase, ...bancoExamenes.filter((b) => b.id !== baseId)];
-            setBancoExamenes(updatedBanco);
-            guardarEnLocalStorageSeguro('c1_banco_examenes', updatedBanco);
+            siguienteBanco = [plantillaBase, ...siguienteBanco.filter((b) => b.id !== baseId)];
+            bancoModificado = true;
           }
+        }
+
+        // 2b. Si es un transversal / unificado con modulosOrigen, registrar automáticamente
+        // su resultado parcial en `usosRegistrados` de cada módulo origen (sin crear intentos ni tocar historialPruebas).
+        const baseIdTransversal = nuevoExamen.testBaseId || nuevoExamen.id.replace(/-intento-\d+$/, '');
+        const plantillaTransversalEnBanco = siguienteBanco.find(
+          (b) => b.id === baseIdTransversal || b.id === nuevoExamen.id
+        );
+        const examenParaTrazabilidad: ExamenCompleto =
+          nuevoExamen.modulosOrigen && nuevoExamen.modulosOrigen.length > 0
+            ? nuevoExamen
+            : plantillaTransversalEnBanco?.modulosOrigen && plantillaTransversalEnBanco.modulosOrigen.length > 0
+            ? { ...nuevoExamen, modulosOrigen: plantillaTransversalEnBanco.modulosOrigen }
+            : nuevoExamen;
+
+        if (examenParaTrazabilidad.modulosOrigen && examenParaTrazabilidad.modulosOrigen.length > 0) {
+          const { bancoActualizado, modulosActualizados } = registrarUsosTransversalEnBanco(
+            siguienteBanco,
+            examenParaTrazabilidad,
+            EXAMENES_PRECARGADOS_OFICIALES
+          );
+          if (modulosActualizados > 0) {
+            siguienteBanco = bancoActualizado;
+            bancoModificado = true;
+          }
+        }
+
+        if (bancoModificado) {
+          setBancoExamenes(siguienteBanco);
+          guardarEnLocalStorageSeguro('c1_banco_examenes', siguienteBanco);
         }
       } else if (!esExclusivoHistorial) {
         // Es una plantilla o examen para realizar -> guardar en Banco de Exámenes
@@ -1633,6 +1667,33 @@ export default function App() {
     );
   };
 
+  // Actualizar trazabilidad informativa de usos de un módulo en el Banco (NUNCA modifica historialPruebas ni estadísticas globales)
+  const handleActualizarUsosModulo = (examenId: string, nuevosUsos: UsoModuloRegistrado[]) => {
+    const usosLimpios = nuevosUsos.length > 0 ? nuevosUsos : undefined;
+    const existeEnBanco = bancoExamenes.some((ex) => ex.id === examenId);
+    let nuevoBanco: ExamenCompleto[];
+
+    if (existeEnBanco) {
+      nuevoBanco = bancoExamenes.map((ex) =>
+        ex.id === examenId ? { ...ex, usosRegistrados: usosLimpios } : ex
+      );
+    } else {
+      const precargado = EXAMENES_PRECARGADOS_OFICIALES.find((ex) => ex.id === examenId);
+      if (!precargado) return;
+      nuevoBanco = [
+        ...bancoExamenes,
+        {
+          ...precargado,
+          resultado: undefined,
+          usosRegistrados: usosLimpios,
+        },
+      ];
+    }
+
+    setBancoExamenes(nuevoBanco);
+    guardarEnLocalStorageSeguro('c1_banco_examenes', nuevoBanco);
+  };
+
   const toggleOrdenColumna = (col: typeof columnaOrden) => {
     if (columnaOrden === col) {
       setDireccionOrden((prev) => (prev === 'asc' ? 'desc' : 'asc'));
@@ -2466,6 +2527,7 @@ export default function App() {
             onCambiarLeyesExamen={handleCambiarLeyesExamen}
             onRenombrarExamen={(id, tit) => solicitarRenombrarExamen(id, tit)}
             onToggleImportanteExamen={handleToggleImportanteExamen}
+            onActualizarUsosModulo={handleActualizarUsosModulo}
             onGuardarRespuestasCorregidas={handleGuardarRespuestasCorregidas}
             onExportarExamenPDF={handleExportarExamenAPDF}
             onRestaurarCopiaSeguridad={(rawTexto) => aplicarTextoCopiaSeguridad(rawTexto, 'fusionar')}

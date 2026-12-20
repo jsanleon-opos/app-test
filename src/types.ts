@@ -213,6 +213,26 @@ export type CategoriaExamen =
   | 'supuesto_oficial' // supuesto oficial
   | 'supuesto_academia'; // supuesto de academia
 
+export interface UsoModuloRegistrado {
+  id: string;
+  origen: 'transversal' | 'manual';
+  referencia: string; // Ej. "Transversal 001" o título del supuesto unificado
+  fecha: string; // YYYY-MM-DD
+  aciertos: number;
+  fallos: number;
+  blancos: number;
+  notaNeta: number; // PD = aciertos - (fallos / 3), redondeado a 2 decimales (o nota directa manual)
+  totalPreguntas: number;
+  comentario?: string;
+}
+
+export interface ModuloOrigenUnificado {
+  moduloId: string;
+  titulo: string;
+  inicioPregunta: number; // Número de pregunta ordinaria inicial (1-based)
+  finPregunta: number; // Número de pregunta ordinaria final (1-based)
+}
+
 export interface ExamenCompleto {
   id: string;
   testBaseId?: string; // ID del examen base si es un intento de repetición
@@ -234,6 +254,8 @@ export interface ExamenCompleto {
   resultado?: ResultadoExamen;
   anotaciones?: AnotacionResaltado[];
   importante?: boolean; // Marcado con estrella como test importante / relevante para filtrado rápido
+  usosRegistrados?: UsoModuloRegistrado[]; // Trazabilidad informativa de usos del módulo (no genera intentos ni altera estadísticas globales)
+  modulosOrigen?: ModuloOrigenUnificado[]; // Trazabilidad de módulos originales integrados en un examen unificado / transversal
 }
 
 export interface ConvocatoriaCorteC1 {
@@ -290,6 +312,8 @@ export interface FormatoExamenJSONOficial {
   leyesBOEAplicadas?: string[];
   temasVinculados?: string[];
   importante?: boolean;
+  usosRegistrados?: UsoModuloRegistrado[];
+  modulosOrigen?: ModuloOrigenUnificado[];
   preguntas: {
     id: number;
     enunciado: string;
