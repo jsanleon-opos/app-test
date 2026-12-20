@@ -219,6 +219,14 @@ export const LISTA_10_TEMAS_INFORMATICA_NORMALIZADOS: {
  */
 export function deducirNormaOTemaDesdeTexto(texto: string): string | null {
   if (!texto) return null;
+
+  // 0. Prioridad absoluta: reconocimiento explícito de siglas y números de ley BOE
+  // ANTES que cualquier búsqueda por palabras clave (evita falsos positivos con informática, medios electrónicos, etc.)
+  const boeExplicito = resolverDatosBOEOficial(texto);
+  if (boeExplicito) {
+    return boeExplicito.norma;
+  }
+
   const low = texto.toLowerCase();
 
   // 1. Los 10 Temas Oficiales de Informática (8 AGE + 2 adicionales CAM)
@@ -347,11 +355,11 @@ export function deducirNormaOTemaDesdeTexto(texto: string): string | null {
   if (/\b(4\/2010|esquema nacional de interoperabilidad|\beni\b)\b/i.test(low)) {
     return 'Real Decreto 4/2010: Esquema Nacional de Interoperabilidad (ENI)';
   }
-  if (/\b(39\/2015|\blpacap\b|procedimiento administrativo com[úu]n|silencio administrativo|recurso de alzada|recurso potestativo de reposici[óo]n|recurso extraordinario de revisi[óo]n)\b/i.test(low)) {
-    return 'Ley 39/2015, de 1 de octubre, del Procedimiento Administrativo Común de las Administraciones Públicas (LPACAP)';
+  if (/\b(39\/2015|\blpacap\b|\blpac\b|procedimiento administrativo com[úu]n|silencio administrativo|recurso de alzada|recurso potestativo de reposici[óo]n|recurso extraordinario de revisi[óo]n)\b/i.test(low)) {
+    return 'Ley 39/2015, de 1 de octubre, del Procedimiento Administrativo Común de las Administraciones Públicas';
   }
   if (/\b(40\/2015|\blrjsp\b|r[ée]gimen jur[íi]dico del sector p[úu]blico|[óo]rganos colegiados|abstenci[óo]n|recusaci[óo]n|delegaci[óo]n de competencias|avocaci[óo]n|encomienda de gesti[óo]n|responsabilidad patrimonial)\b/i.test(low)) {
-    return 'Ley 40/2015, de 1 de octubre, de Régimen Jurídico del Sector Público (LRJSP)';
+    return 'Ley 40/2015, de 1 de octubre, de Régimen Jurídico del Sector Público';
   }
   if (/\b(5\/2015|\btrebep\b|estatuto b[áa]sico del empleado p[úu]blico|funcionario de carrera|funcionario interino|personal eventual)\b/i.test(low)) {
     return 'Real Decreto Legislativo 5/2015: Estatuto Básico del Empleado Público (TREBEP)';
@@ -410,7 +418,7 @@ export function esTemaInformaticaOficial(nombre: string): boolean {
 
 function esNormaJuridicaBOE(texto: string): boolean {
   if (!texto) return false;
-  return /\b(ley\b|real decreto|decreto legislativo|\brd\b|\brdl\b|\blo\b|convenio colectivo|iv convenio|constituci[óo]n|estatuto de autonom[íi]a|reglamento de la asamblea|trebep|lpacap|lrjsp|lcsp|lgp|loepsf|lopdgdd|rgpd|\d+\/19\d{2}|\d+\/20\d{2})\b/i.test(
+  return /\b(ley\b|real decreto|decreto legislativo|\brd\b|\brdl\b|\blo\b|convenio colectivo|iv convenio|constituci[óo]n|estatuto de autonom[íi]a|reglamento de la asamblea|trebep|lpacap|lpac|lrjsp|lcsp|lgp|loepsf|lopdgdd|rgpd|\d+\/19\d{2}|\d+\/20\d{2})\b/i.test(
     texto
   );
 }
@@ -479,176 +487,206 @@ export interface NormaExplicitaDetectada {
 }
 
 const CATALOGO_NORMAS_EXPLICITAS: {
+  regexSiglaONumero: RegExp;
   regex: RegExp;
   norma: string;
   codigoBOE?: string;
   urlBOE?: string;
 }[] = [
   {
-    regex: /\b(?:ley\s+9\/2017|9\/2017|\blcsp\b|ley\s+de\s+contratos\s+del\s+sector\s+p[úu]blico|contratos\s+del\s+sector\s+p[úu]blico)\b/i,
-    norma: 'Ley 9/2017, de 8 de noviembre, de Contratos del Sector Público (LCSP)',
-    codigoBOE: 'BOE-A-2017-12902',
-    urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2017-12902',
-  },
-  {
-    regex: /\b(?:ley\s+39\/2015|39\/2015|\blpacap\b|\blpac\b|procedimiento\s+administrativo\s+com[úu]n\s+de\s+las\s+administraciones\s+p[úu]blicas)\b/i,
+    regexSiglaONumero: /\b(?:ley\s+39\/2015|39\/2015|lpacap|lpac)\b/i,
+    regex: /\b(?:ley\s+39\/2015|39\/2015|lpacap|lpac|procedimiento\s+administrativo\s+com[úu]n\s+de\s+las\s+administraciones\s+p[úu]blicas)\b/i,
     norma: 'Ley 39/2015, de 1 de octubre, del Procedimiento Administrativo Común de las Administraciones Públicas',
     codigoBOE: 'BOE-A-2015-10565',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2015-10565',
   },
   {
-    regex: /\b(?:ley\s+40\/2015|40\/2015|\blrjsp\b|r[ée]gimen\s+jur[íi]dico\s+del\s+sector\s+p[úu]blico)\b/i,
+    regexSiglaONumero: /\b(?:ley\s+40\/2015|40\/2015|lrjsp)\b/i,
+    regex: /\b(?:ley\s+40\/2015|40\/2015|lrjsp|ley\s+(?:de\s+|del\s+)?r[ée]gimen\s+jur[íi]dico\s+del\s+sector\s+p[úu]blico)\b/i,
     norma: 'Ley 40/2015, de 1 de octubre, de Régimen Jurídico del Sector Público',
     codigoBOE: 'BOE-A-2015-10566',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2015-10566',
   },
   {
-    regex: /\b(?:(?:real\s+decreto\s+legislativo|rdl|r\.?\s*d\.?\s*l\.?)\s*5\/2015|5\/2015|\btrebep\b|\bebep\b|estatuto\s+b[áa]sico\s+del\s+empleado\s+p[úu]blico)\b/i,
+    regexSiglaONumero: /\b(?:ley\s+9\/2017|9\/2017|lcsp)\b/i,
+    regex: /\b(?:ley\s+9\/2017|9\/2017|lcsp|ley\s+de\s+contratos\s+del\s+sector\s+p[úu]blico)\b/i,
+    norma: 'Ley 9/2017, de 8 de noviembre, de Contratos del Sector Público (LCSP)',
+    codigoBOE: 'BOE-A-2017-12902',
+    urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2017-12902',
+  },
+  {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto\s+legislativo|rdl|r\.?\s*d\.?\s*l\.?)\s*5\/2015|5\/2015|trebep|ebep)\b/i,
+    regex: /\b(?:(?:real\s+decreto\s+legislativo|rdl|r\.?\s*d\.?\s*l\.?)\s*5\/2015|5\/2015|trebep|ebep|estatuto\s+b[áa]sico\s+del\s+empleado\s+p[úu]blico)\b/i,
     norma: 'Real Decreto Legislativo 5/2015, de 30 de octubre: Estatuto Básico del Empleado Público (TREBEP)',
     codigoBOE: 'BOE-A-2015-11719',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2015-11719',
   },
   {
-    regex: /\b(?:ley\s+47\/2003|47\/2003|\blgp\b|ley\s+general\s+presupuestaria)\b/i,
+    regexSiglaONumero: /\b(?:ley\s+47\/2003|47\/2003|lgp)\b/i,
+    regex: /\b(?:ley\s+47\/2003|47\/2003|lgp|ley\s+general\s+presupuestaria)\b/i,
     norma: 'Ley 47/2003, de 26 de noviembre, General Presupuestaria (LGP)',
     codigoBOE: 'BOE-A-2003-21618',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2003-21618',
   },
   {
-    regex: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*2\/2012|2\/2012|\bloepsf\b|estabilidad\s+presupuestaria\s+y\s+sostenibilidad\s+financiera)\b/i,
+    regexSiglaONumero: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*2\/2012|2\/2012|loepsf)\b/i,
+    regex: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*2\/2012|2\/2012|loepsf|estabilidad\s+presupuestaria\s+y\s+sostenibilidad\s+financiera)\b/i,
     norma: 'Ley Orgánica 2/2012, de 27 de abril, de Estabilidad Presupuestaria y Sostenibilidad Financiera (LOEPSF)',
     codigoBOE: 'BOE-A-2012-5730',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2012-5730',
   },
   {
-    regex: /\b(?:ley\s+38\/2003|38\/2003|\blgs\b|ley\s+general\s+de\s+subvenciones)\b/i,
+    regexSiglaONumero: /\b(?:ley\s+38\/2003|38\/2003|lgs)\b/i,
+    regex: /\b(?:ley\s+38\/2003|38\/2003|lgs|ley\s+general\s+de\s+subvenciones)\b/i,
     norma: 'Ley 38/2003, de 17 de noviembre, General de Subvenciones (LGS)',
     codigoBOE: 'BOE-A-2003-20977',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2003-20977',
   },
   {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*203\/2021|203\/2021)\b/i,
     regex: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*203\/2021|203\/2021|reglamento\s+de\s+actuaci[óo]n\s+y\s+funcionamiento\s+del\s+sector\s+p[úu]blico\s+por\s+medios\s+electr[óo]nicos)\b/i,
     norma: 'Real Decreto 203/2021, de 30 de marzo: Reglamento de actuación y funcionamiento del sector público por medios electrónicos',
     codigoBOE: 'BOE-A-2021-5032',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2021-5032',
   },
   {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*364\/1995|364\/1995)\b/i,
     regex: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*364\/1995|364\/1995|reglamento\s+general\s+de\s+ingreso\s+del\s+personal\s+y\s+de\s+provisi[óo]n)\b/i,
     norma: 'Real Decreto 364/1995, de 10 de marzo: Reglamento General de Ingreso y Provisión de Puestos de Trabajo de la AGE',
     codigoBOE: 'BOE-A-1995-8729',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1995-8729',
   },
   {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*365\/1995|365\/1995)\b/i,
     regex: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*365\/1995|365\/1995|reglamento\s+de\s+situaciones\s+administrativas)\b/i,
     norma: 'Real Decreto 365/1995, de 10 de marzo: Reglamento de Situaciones Administrativas de los Funcionarios Civiles de la AGE',
     codigoBOE: 'BOE-A-1995-7451',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1995-7451',
   },
   {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*366\/2007|366\/2007)\b/i,
     regex: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*366\/2007|366\/2007|condiciones\s+de\s+accesibilidad\s+y\s+no\s+discriminaci[óo]n\s+de\s+las\s+personas\s+con\s+discapacidad)\b/i,
     norma: 'Real Decreto 366/2007, de 16 de marzo, por el que se establecen las condiciones de accesibilidad y no discriminación de las personas con discapacidad en sus relaciones con la AGE',
     codigoBOE: 'BOE-A-2007-6567',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2007-6567',
   },
   {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*951\/2005|951\/2005)\b/i,
     regex: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*951\/2005|951\/2005|marco\s+general\s+para\s+la\s+mejora\s+de\s+la\s+calidad)\b/i,
     norma: 'Real Decreto 951/2005, de 29 de julio, por el que se establece el marco general para la mejora de la calidad en la Administración General del Estado',
     codigoBOE: 'BOE-A-2005-14836',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2005-14836',
   },
   {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*1708\/2011|1708\/2011)\b/i,
     regex: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*1708\/2011|1708\/2011|sistema\s+espa[ñn]ol\s+de\s+archivos)\b/i,
     norma: 'Real Decreto 1708/2011, de 18 de noviembre, por el que se establece el Sistema Español de Archivos',
     codigoBOE: 'BOE-A-2011-18541',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2011-18541',
   },
   {
+    regexSiglaONumero: /\biv\s+convenio\b/i,
     regex: /\b(?:iv\s+convenio|convenio\s+colectivo\s+[úu]nico|convenio\s+[úu]nico\s+para\s+el\s+personal\s+laboral|convenio\s+colectivo\s+de\s+personal\s+laboral)\b/i,
     norma: 'IV Convenio colectivo único para el personal laboral de la Administración General del Estado',
     codigoBOE: 'BOE-A-2019-7414',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2019-7414',
   },
   {
-    regex: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*3\/2018|3\/2018|\blopdgdd\b|\brgpd\b|reglamento\s*\(ue\)\s*2016\/679|2016\/679|protecci[óo]n\s+de\s+datos\s+personales\s+y\s+garant[íi]a\s+de\s+los\s+derechos\s+digitales)\b/i,
+    regexSiglaONumero: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*3\/2018|3\/2018|lopdgdd|rgpd|2016\/679)\b/i,
+    regex: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*3\/2018|3\/2018|lopdgdd|rgpd|reglamento\s*\(ue\)\s*2016\/679|2016\/679|protecci[óo]n\s+de\s+datos\s+personales\s+y\s+garant[íi]a\s+de\s+los\s+derechos\s+digitales)\b/i,
     norma: 'Ley Orgánica 3/2018, de 5 de diciembre, de Protección de Datos Personales y garantía de los derechos digitales (LOPDGDD)',
     codigoBOE: 'BOE-A-2018-16673',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2018-16673',
   },
   {
+    regexSiglaONumero: /\b(?:ley\s+19\/2013|19\/2013)\b/i,
     regex: /\b(?:ley\s+19\/2013|19\/2013|transparencia,\s*acceso\s+a\s+la\s+informaci[óo]n\s+p[úu]blica\s+y\s+buen\s+gobierno)\b/i,
     norma: 'Ley 19/2013, de 9 de diciembre, de Transparencia, Acceso a la Información Pública y Buen Gobierno',
     codigoBOE: 'BOE-A-2013-12887',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2013-12887',
   },
   {
+    regexSiglaONumero: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*3\/2007|3\/2007)\b/i,
     regex: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*3\/2007|3\/2007|igualdad\s+efectiva\s+de\s+mujeres\s+y\s+hombres)\b/i,
     norma: 'Ley Orgánica 3/2007, de 22 de marzo, para la igualdad efectiva de mujeres y hombres',
     codigoBOE: 'BOE-A-2007-6115',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2007-6115',
   },
   {
+    regexSiglaONumero: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*1\/2004|1\/2004)\b/i,
     regex: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*1\/2004|1\/2004|medidas\s+de\s+protecci[óo]n\s+integral\s+contra\s+la\s+violencia\s+de\s+g[ée]nero)\b/i,
     norma: 'Ley Orgánica 1/2004, de 28 de diciembre, de Medidas de Protección Integral contra la Violencia de Género',
     codigoBOE: 'BOE-A-2004-21760',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2004-21760',
   },
   {
+    regexSiglaONumero: /\b(?:ley\s+50\/1997|50\/1997)\b/i,
     regex: /\b(?:ley\s+50\/1997|50\/1997|ley\s+del\s+gobierno)\b/i,
     norma: 'Ley 50/1997, de 27 de noviembre, del Gobierno',
     codigoBOE: 'BOE-A-1997-25336',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1997-25336',
   },
   {
+    regexSiglaONumero: /\b(?:ley\s+53\/1984|53\/1984)\b/i,
     regex: /\b(?:ley\s+53\/1984|53\/1984|incompatibilidades\s+del\s+personal\s+al\s+servicio\s+de\s+las\s+administraciones\s+p[úu]blicas)\b/i,
     norma: 'Ley 53/1984, de 26 de diciembre, de Incompatibilidades del Personal al Servicio de las Administraciones Públicas',
     codigoBOE: 'BOE-A-1985-151',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1985-151',
   },
   {
-    regex: /\b(?:ley\s+29\/1998|29\/1998|\bljca\b|jurisdicci[óo]n\s+contencioso[\s\-]administrativa)\b/i,
+    regexSiglaONumero: /\b(?:ley\s+29\/1998|29\/1998|ljca)\b/i,
+    regex: /\b(?:ley\s+29\/1998|29\/1998|ljca|ley\s+reguladora\s+de\s+la\s+jurisdicci[óo]n\s+contencioso[\s\-]administrativa)\b/i,
     norma: 'Ley 29/1998, de 13 de julio, reguladora de la Jurisdicción Contencioso-administrativa (LJCA)',
     codigoBOE: 'BOE-A-1998-16718',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1998-16718',
   },
   {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*311\/2022|311\/2022)\b/i,
     regex: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*311\/2022|311\/2022|esquema\s+nacional\s+de\s+seguridad)\b/i,
     norma: 'Real Decreto 311/2022: Esquema Nacional de Seguridad (ENS)',
     codigoBOE: 'BOE-A-2022-7191',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2022-7191',
   },
   {
+    regexSiglaONumero: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*4\/2010|4\/2010)\b/i,
     regex: /\b(?:(?:real\s+decreto|rd|r\.?\s*d\.?)\s*4\/2010|4\/2010|esquema\s+nacional\s+de\s+interoperabilidad)\b/i,
     norma: 'Real Decreto 4/2010: Esquema Nacional de Interoperabilidad (ENI)',
     codigoBOE: 'BOE-A-2010-1331',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-2010-1331',
   },
   {
+    regexSiglaONumero: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*3\/1983|3\/1983)\b/i,
     regex: /\b(?:(?:ley\s+org[áa]nica|lo|l\.?\s*o\.?)\s*3\/1983|3\/1983|estatuto\s+de\s+autonom[íi]a\s+de\s+la\s+comunidad\s+de\s+madrid)\b/i,
     norma: 'Ley Orgánica 3/1983, de Estatuto de Autonomía de la Comunidad de Madrid',
     codigoBOE: 'BOE-A-1983-6317',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1983-6317',
   },
   {
+    regexSiglaONumero: /\b(?:ley\s+1\/1983|1\/1983)\b/i,
     regex: /\b(?:ley\s+1\/1983|1\/1983|gobierno\s+y\s+administraci[óo]n\s+de\s+la\s+comunidad\s+de\s+madrid)\b/i,
     norma: 'Ley 1/1983, de 13 de diciembre, de Gobierno y Administración de la Comunidad de Madrid',
     codigoBOE: 'BOE-A-1983-34139',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1983-34139',
   },
   {
+    regexSiglaONumero: /\b(?:ley\s+1\/1986|1\/1986)\b/i,
     regex: /\b(?:ley\s+1\/1986|1\/1986|funci[óo]n\s+p[úu]blica\s+de\s+la\s+comunidad\s+de\s+madrid)\b/i,
     norma: 'Ley 1/1986, de 10 de abril, de la Función Pública de la Comunidad de Madrid',
   },
   {
+    regexSiglaONumero: /\b(?:ley\s+9\/1990|9\/1990)\b/i,
     regex: /\b(?:ley\s+9\/1990|9\/1990|hacienda\s+de\s+la\s+comunidad\s+de\s+madrid)\b/i,
     norma: 'Ley 9/1990, de 8 de noviembre, reguladora de la Hacienda de la Comunidad de Madrid',
   },
   {
+    regexSiglaONumero: /\breglamento\s+de\s+la\s+asamblea\s+de\s+madrid\b/i,
     regex: /\breglamento\s+de\s+la\s+asamblea\s+de\s+madrid\b/i,
     norma: 'Reglamento de la Asamblea de Madrid',
   },
   {
-    // Solo Constitución Española explícita (NUNCA la palabra suelta "constitución" como en "constitución de garantía" o "constitución de la mesa")
-    regex: /\b(?:constituci[óo]n\s+espa[ñn]ola|carta\s+magna|\bce\s*(?:de\s*)?1978\b|(?:art[íi]culo|art\.?)\s*\d+(?:\.\d+)?\s*(?:de\s+la\s+)?ce\b|\bde\s+la\s+ce\b)\b/i,
+    // Solo Constitución Española explícita (NUNCA la palabra suelta "constitución" ni "amparo constitucional")
+    regexSiglaONumero: /\b(?:ce\s*(?:de\s*)?1978|(?:art[íi]culo|art\.?)\s*\d+(?:\.\d+)?\s*(?:de\s+la\s+)?ce|de\s+la\s+ce)\b/i,
+    regex: /\b(?:constituci[óo]n\s+espa[ñn]ola|carta\s+magna|ce\s*(?:de\s*)?1978|(?:art[íi]culo|art\.?)\s*\d+(?:\.\d+)?\s*(?:de\s+la\s+)?ce|de\s+la\s+ce)\b/i,
     norma: 'Constitución Española de 1978',
     codigoBOE: 'BOE-A-1978-31229',
     urlBOE: 'https://www.boe.es/buscar/act.php?id=BOE-A-1978-31229',
@@ -656,18 +694,81 @@ const CATALOGO_NORMAS_EXPLICITAS: {
 ];
 
 /**
- * Extrae TODAS las normas legales explícitamente citadas en un texto (ordenadas por aparición en el texto),
- * evitando falsos positivos como "constitución de una garantía" o "presupuesto base de licitación".
+ * Resuelve los datos oficiales del BOE (norma canónica, codigoBOE y urlBOE) a partir de
+ * cualquier sigla o número de ley (LPAC, LPACAP, Ley 39/2015, LRJSP, LCSP, TREBEP, LGP, etc.)
+ * garantizando que nunca se devuelva un código genérico "BOE-A" cuando coincide con el diccionario oficial.
  */
-export function extraerTodasLasNormasExplicitasDeTexto(texto?: string): NormaExplicitaDetectada[] {
-  if (!texto || !texto.trim()) return [];
-  const encontradas: { idx: number; item: NormaExplicitaDetectada }[] = [];
+export function resolverDatosBOEOficial(texto?: string): NormaExplicitaDetectada | null {
+  if (!texto || !texto.trim()) return null;
 
+  let mejorSigla: { idx: number; item: NormaExplicitaDetectada } | null = null;
+  for (const entry of CATALOGO_NORMAS_EXPLICITAS) {
+    const m = entry.regexSiglaONumero.exec(texto);
+    if (m && m.index !== undefined) {
+      if (!mejorSigla || m.index < mejorSigla.idx) {
+        mejorSigla = {
+          idx: m.index,
+          item: {
+            norma: entry.norma,
+            codigoBOE: entry.codigoBOE,
+            urlBOE: entry.urlBOE,
+          },
+        };
+      }
+    }
+  }
+  if (mejorSigla) {
+    return mejorSigla.item;
+  }
+
+  let mejorTitulo: { idx: number; item: NormaExplicitaDetectada } | null = null;
   for (const entry of CATALOGO_NORMAS_EXPLICITAS) {
     const m = entry.regex.exec(texto);
     if (m && m.index !== undefined) {
+      if (!mejorTitulo || m.index < mejorTitulo.idx) {
+        mejorTitulo = {
+          idx: m.index,
+          item: {
+            norma: entry.norma,
+            codigoBOE: entry.codigoBOE,
+            urlBOE: entry.urlBOE,
+          },
+        };
+      }
+    }
+  }
+  return mejorTitulo ? mejorTitulo.item : null;
+}
+
+/**
+ * Extrae TODAS las normas legales explícitamente citadas en un texto (ordenadas por aparición desde el inicio),
+ * priorizando citas explícitas de siglas y números de ley y evitando falsos positivos por palabras sueltas
+ * ("medios electrónicos", "sede electrónica", "amparo constitucional", "jurisdicción contencioso-administrativa").
+ */
+export function extraerTodasLasNormasExplicitasDeTexto(texto?: string): NormaExplicitaDetectada[] {
+  if (!texto || !texto.trim()) return [];
+  const encontradas: { idx: number; tier: number; item: NormaExplicitaDetectada }[] = [];
+
+  for (const entry of CATALOGO_NORMAS_EXPLICITAS) {
+    const mSigla = entry.regexSiglaONumero.exec(texto);
+    if (mSigla && mSigla.index !== undefined) {
       encontradas.push({
-        idx: m.index,
+        idx: mSigla.index,
+        tier: 0,
+        item: {
+          norma: entry.norma,
+          codigoBOE: entry.codigoBOE,
+          urlBOE: entry.urlBOE,
+        },
+      });
+      continue;
+    }
+
+    const mTitulo = entry.regex.exec(texto);
+    if (mTitulo && mTitulo.index !== undefined) {
+      encontradas.push({
+        idx: mTitulo.index,
+        tier: 1,
         item: {
           norma: entry.norma,
           codigoBOE: entry.codigoBOE,
@@ -677,13 +778,14 @@ export function extraerTodasLasNormasExplicitasDeTexto(texto?: string): NormaExp
     }
   }
 
-  encontradas.sort((a, b) => a.idx - b.idx);
+  encontradas.sort((a, b) => a.idx - b.idx || a.tier - b.tier);
   return encontradas.map((e) => e.item);
 }
 
 /**
  * Extrae la primera norma legal o tema oficial de informática explícitamente citado en un texto.
- * Prioriza citas normativas explícitas (ej. Ley 9/2017, Ley 39/2015, RD 366/2007...) antes que temas de informática.
+ * Prioriza citas normativas explícitas (siglas y números de ley: LPAC, Ley 39/2015, LRJSP, LCSP, TREBEP, LGP...)
+ * antes que cualquier búsqueda por palabras clave o temas de informática.
  */
 export function extraerNormaExplicitaDeTexto(texto?: string): NormaExplicitaDetectada | null {
   if (!texto || !texto.trim()) return null;
@@ -702,10 +804,12 @@ export function extraerNormaExplicitaDeTexto(texto?: string): NormaExplicitaDete
 }
 
 /**
- * Resuelve con precisión la norma real (`justificacionLegal.norma`) y el array `leyesRelacionadas`
- * de una pregunta extrayendo la ley o tema real citado en `fundamento`, `enunciado` o `tituloExamen`,
- * evitando arrastrar por defecto la norma de otra pregunta o de un test anterior
- * (p. ej., que una pregunta de la Ley 9/2017 LCSP no quede etiquetada bajo "Constitución Española" o "Ley 47/2003").
+ * Resuelve con precisión la norma real (`justificacionLegal.norma`), `codigoBOE`, `urlBOE` y `leyesRelacionadas`
+ * de una pregunta aplicando prioridad estricta de fuente:
+ * 1) Exclusivamente `justificacionLegal.fundamento` (priorizando el inicio / cita explícita de ley/artículo),
+ *    ignorando por completo palabras sueltas del enunciado o de las opciones distractoras.
+ * 2) Solo si `Justificación legal:` no cita ninguna norma explícita, recurrir al enunciado (nunca a las opciones distractoras).
+ * 3) Título del examen y fallback seguro enriqueciendo siempre `codigoBOE` y `urlBOE` desde el diccionario oficial del BOE.
  */
 export function resolverNormaYLeyesDePregunta(
   pregunta: PreguntaClasificable,
@@ -717,33 +821,44 @@ export function resolverNormaYLeyesDePregunta(
   codigoBOE?: string;
   urlBOE?: string;
 } {
-  const explicacionCorrecta = (pregunta.opciones || [])
-    .map((o) => o.explicacion || '')
-    .filter(Boolean)
-    .join(' ');
-  const fundamentoTexto = [pregunta.justificacionLegal?.fundamento || '', explicacionCorrecta]
-    .filter(Boolean)
-    .join(' ');
-  const enunciadoTexto = pregunta.enunciado || '';
-  const tituloTexto = tituloExamen || '';
+  const fundamentoRaw = (pregunta.justificacionLegal?.fundamento || '').trim();
+  const esFundamentoGenerico =
+    !fundamentoRaw ||
+    /^(?:fundamentado\s+en\s+(?:el\s+bolet[íi]n|la\s+normativa)|conforme\s+a\s+la\s+normativa\s+legal\s+vigente)/i.test(
+      fundamentoRaw
+    );
+  const fundamentoPrincipal = !esFundamentoGenerico ? fundamentoRaw : '';
+  const enunciadoTexto = (pregunta.enunciado || '').trim();
+  const tituloTexto = (tituloExamen || '').trim();
 
-  // 1. Prioridad máxima: norma(s) explícitamente citada(s) en el fundamento / explicación de la propia pregunta
-  const normasEnFundamento = extraerTodasLasNormasExplicitasDeTexto(fundamentoTexto);
-  const temaInfoEnFundamento =
-    normasEnFundamento.length === 0 ? extraerNormaExplicitaDeTexto(fundamentoTexto) : null;
+  // 1. PRIORIDAD ESTRICTA Y EXCLUSIVA: analizar PRIMERO el inicio / cita explícita de `Justificación legal:`
+  // ignorando por completo las palabras clave del enunciado y de las opciones distractoras.
+  if (fundamentoPrincipal) {
+    const normasEnFundamento = extraerTodasLasNormasExplicitasDeTexto(fundamentoPrincipal);
+    if (normasEnFundamento.length > 0) {
+      const principal = normasEnFundamento[0];
+      const listaLeyes = Array.from(new Set(normasEnFundamento.map((n) => n.norma)));
+      return {
+        norma: principal.norma,
+        leyesRelacionadas: listaLeyes,
+        codigoBOE: principal.codigoBOE,
+        urlBOE: principal.urlBOE,
+      };
+    }
 
-  if (normasEnFundamento.length > 0) {
-    const principal = normasEnFundamento[0];
-    const listaLeyes = Array.from(new Set(normasEnFundamento.map((n) => n.norma)));
-    return {
-      norma: principal.norma,
-      leyesRelacionadas: listaLeyes,
-      codigoBOE: principal.codigoBOE,
-      urlBOE: principal.urlBOE,
-    };
+    const temaInfoEnFundamento = extraerNormaExplicitaDeTexto(fundamentoPrincipal);
+    if (temaInfoEnFundamento) {
+      return {
+        norma: temaInfoEnFundamento.norma,
+        leyesRelacionadas: [temaInfoEnFundamento.norma],
+        codigoBOE: temaInfoEnFundamento.codigoBOE,
+        urlBOE: temaInfoEnFundamento.urlBOE,
+      };
+    }
   }
 
-  // 2. Segunda prioridad: norma(s) explícitamente citada(s) en el enunciado de la pregunta
+  // 2. Segunda prioridad (solo si Justificación legal no citó ninguna norma explícita):
+  // analizar exclusivamente el enunciado de la pregunta (NUNCA las opciones distractoras)
   const normasEnEnunciado = extraerTodasLasNormasExplicitasDeTexto(enunciadoTexto);
   if (normasEnEnunciado.length > 0) {
     const principal = normasEnEnunciado[0];
@@ -756,15 +871,13 @@ export function resolverNormaYLeyesDePregunta(
     };
   }
 
-  // 2.b Si se detectó tema de informática en el fundamento o enunciado
   const temaInfoEnEnunciado = extraerNormaExplicitaDeTexto(enunciadoTexto);
-  if (temaInfoEnFundamento || temaInfoEnEnunciado) {
-    const elegido = temaInfoEnFundamento || temaInfoEnEnunciado!;
+  if (temaInfoEnEnunciado) {
     return {
-      norma: elegido.norma,
-      leyesRelacionadas: [elegido.norma],
-      codigoBOE: elegido.codigoBOE,
-      urlBOE: elegido.urlBOE,
+      norma: temaInfoEnEnunciado.norma,
+      leyesRelacionadas: [temaInfoEnEnunciado.norma],
+      codigoBOE: temaInfoEnEnunciado.codigoBOE,
+      urlBOE: temaInfoEnEnunciado.urlBOE,
     };
   }
 
@@ -782,9 +895,6 @@ export function resolverNormaYLeyesDePregunta(
   const normaActualEsValida = Boolean(normaActualRaw && !esNormaGenerica(normaActualRaw));
   const leyesActualesValidas = (pregunta.leyesRelacionadas || []).filter((l) => !esNormaGenerica(l));
 
-  // Si el título del examen nombra explícitamente UNA norma/tema concreta (ej. "Test Ley 9/2017 LCSP")
-  // y la pregunta no cita ninguna otra ley ni en enunciado ni en fundamento, usar la norma del título
-  // para impedir arrastres erróneos (como "Constitución Española" o "Ley 47/2003")
   if (normaUnicaTitulo) {
     const claveTitulo = normalizarNombreLey(normaUnicaTitulo.norma);
     const actualCoincideConTitulo =
@@ -803,7 +913,7 @@ export function resolverNormaYLeyesDePregunta(
   // 4. Si no hay contradicción con fundamento/enunciado/título, respetar leyesRelacionadas / justificacionLegal.norma válidas
   if (leyesActualesValidas.length > 0) {
     const primera = leyesActualesValidas[0];
-    const infoMatch = extraerNormaExplicitaDeTexto(primera);
+    const infoMatch = resolverDatosBOEOficial(primera) || extraerNormaExplicitaDeTexto(primera);
     return {
       norma: infoMatch?.norma || primera,
       leyesRelacionadas: leyesActualesValidas,
@@ -813,7 +923,7 @@ export function resolverNormaYLeyesDePregunta(
   }
 
   if (normaActualEsValida) {
-    const infoMatch = extraerNormaExplicitaDeTexto(normaActualRaw);
+    const infoMatch = resolverDatosBOEOficial(normaActualRaw) || extraerNormaExplicitaDeTexto(normaActualRaw);
     return {
       norma: infoMatch?.norma || normaActualRaw,
       leyesRelacionadas: [infoMatch?.norma || normaActualRaw],
@@ -822,11 +932,13 @@ export function resolverNormaYLeyesDePregunta(
     };
   }
 
-  // 5. Deducción temática por palabras clave sobre fundamento + enunciado + título
-  const textoCombinado = `${fundamentoTexto} ${enunciadoTexto} ${tituloTexto}`.trim();
-  const deducida = deducirNormaOTemaDesdeTexto(textoCombinado);
+  // 5. Deducción temática por palabras clave priorizando fundamento -> enunciado -> título (nunca opciones distractoras)
+  const deducida =
+    (fundamentoPrincipal ? deducirNormaOTemaDesdeTexto(fundamentoPrincipal) : null) ||
+    (enunciadoTexto ? deducirNormaOTemaDesdeTexto(enunciadoTexto) : null) ||
+    (tituloTexto ? deducirNormaOTemaDesdeTexto(tituloTexto) : null);
   if (deducida) {
-    const infoMatch = extraerNormaExplicitaDeTexto(deducida);
+    const infoMatch = resolverDatosBOEOficial(deducida) || extraerNormaExplicitaDeTexto(deducida);
     return {
       norma: infoMatch?.norma || deducida,
       leyesRelacionadas: [infoMatch?.norma || deducida],
@@ -838,7 +950,8 @@ export function resolverNormaYLeyesDePregunta(
   // 6. Último respaldo: ley única del examen padre si es no genérica
   const leyesExamenLimpias = (leyesExamen || []).filter((l) => !esNormaGenerica(l));
   if (leyesExamenLimpias.length > 0) {
-    const infoMatch = extraerNormaExplicitaDeTexto(leyesExamenLimpias[0]);
+    const infoMatch =
+      resolverDatosBOEOficial(leyesExamenLimpias[0]) || extraerNormaExplicitaDeTexto(leyesExamenLimpias[0]);
     return {
       norma: infoMatch?.norma || leyesExamenLimpias[0],
       leyesRelacionadas: [infoMatch?.norma || leyesExamenLimpias[0]],
@@ -857,21 +970,20 @@ export function obtenerNormaEfectivaDePregunta(
   pregunta: PreguntaClasificable,
   examenPadre?: Partial<ExamenCompleto>
 ): string {
-  const textoCombinadoPregunta = [
-    pregunta.enunciado || '',
-    pregunta.justificacionLegal?.fundamento || '',
-    ...(pregunta.opciones?.map((o) => `${o.texto} ${o.explicacion || ''}`) || []),
-    examenPadre?.titulo || '',
-  ].join(' ');
+  const fundamentoTexto = (pregunta.justificacionLegal?.fundamento || '').trim();
+  const enunciadoTexto = (pregunta.enunciado || '').trim();
+  const tituloTexto = (examenPadre?.titulo || '').trim();
+  // Nunca incluir `pregunta.opciones` (distractores) en la detección de normativa
+  const textoSinDistractores = [fundamentoTexto, enunciadoTexto, tituloTexto].filter(Boolean).join(' ');
 
-  // 0. Si el fundamento cita explícitamente una ley específica del BOE, aseguramos que no se vea eclipsada por un arrastre erróneo
-  const normaFundamento = extraerNormaExplicitaDeTexto(pregunta.justificacionLegal?.fundamento);
+  // 0. Si el fundamento cita explícitamente una ley específica del BOE, aseguramos prioridad estricta
+  const normaFundamento = extraerNormaExplicitaDeTexto(fundamentoTexto);
 
   // 1. Prioridad máxima: leyesRelacionadas vinculadas en la pregunta (p. ej. desde la ventana Justificación)
   if (pregunta.leyesRelacionadas && pregunta.leyesRelacionadas.length > 0) {
     const primeraReal = pregunta.leyesRelacionadas.find((l) => !esNormaGenerica(l));
     if (primeraReal) {
-      const temaInfo = resolverTemaInformaticaCanonicamente(primeraReal, textoCombinadoPregunta);
+      const temaInfo = resolverTemaInformaticaCanonicamente(primeraReal, textoSinDistractores);
       if (temaInfo) return temaInfo;
       return primeraReal.trim();
     }
@@ -885,25 +997,28 @@ export function obtenerNormaEfectivaDePregunta(
 
   // 3. justificacionLegal.norma si no es genérica
   if (normaJustif && !esNormaGenerica(normaJustif)) {
-    const temaInfo = resolverTemaInformaticaCanonicamente(normaJustif, textoCombinadoPregunta);
+    const temaInfo = resolverTemaInformaticaCanonicamente(normaJustif, textoSinDistractores);
     if (temaInfo) return temaInfo;
     return normaJustif.trim();
   }
 
-  // 4. Deducción directa a partir del enunciado + fundamento + título del examen padre
+  // 4. Deducción directa priorizando fundamento -> enunciado -> título (sin distractores)
   const explicitaEnunciadoOTitulo =
-    extraerNormaExplicitaDeTexto(pregunta.enunciado) ||
-    extraerNormaExplicitaDeTexto(examenPadre?.titulo);
+    extraerNormaExplicitaDeTexto(enunciadoTexto) ||
+    extraerNormaExplicitaDeTexto(tituloTexto);
   if (explicitaEnunciadoOTitulo) return explicitaEnunciadoOTitulo.norma;
 
-  const deducida = deducirNormaOTemaDesdeTexto(textoCombinadoPregunta);
+  const deducida =
+    (fundamentoTexto ? deducirNormaOTemaDesdeTexto(fundamentoTexto) : null) ||
+    (enunciadoTexto ? deducirNormaOTemaDesdeTexto(enunciadoTexto) : null) ||
+    (tituloTexto ? deducirNormaOTemaDesdeTexto(tituloTexto) : null);
   if (deducida) return deducida;
 
   // 5. Leyes del examen padre si no son genéricas
   if (examenPadre?.leyesBOEAplicadas && examenPadre.leyesBOEAplicadas.length > 0) {
     const primeraLeyExamen = examenPadre.leyesBOEAplicadas.find((l) => !esNormaGenerica(l));
     if (primeraLeyExamen) {
-      const temaInfo = resolverTemaInformaticaCanonicamente(primeraLeyExamen, textoCombinadoPregunta);
+      const temaInfo = resolverTemaInformaticaCanonicamente(primeraLeyExamen, textoSinDistractores);
       if (temaInfo) return temaInfo;
       return primeraLeyExamen.trim();
     }
@@ -1462,7 +1577,7 @@ export function limpiarTextoConvocatoria(raw?: string): string {
   }
   s = s
     .replace(
-      /^(?:convocatoria(?:s)?(?:\s+oficial(?:es)?)?|origen(?:\s+convocatoria)?|aparici[oó]n|oficial)[\s:\-]+/i,
+      /^(?:convocatoria(?:s)?(?:\s+oficial(?:es)?)?|origen(?:\s+convocatoria)?|aparici[oó]n)\s*:\s*/i,
       ''
     )
     .trim();

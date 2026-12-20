@@ -25,6 +25,7 @@ import {
   extraerNormaExplicitaDeTexto,
   extraerTodasLasNormasExplicitasDeTexto,
   resolverNormaYLeyesDePregunta,
+  resolverDatosBOEOficial,
 } from './tematicaClassifier';
 import {
   DOCUMENTOS_INICIALES_BIBLIOTECA,
@@ -869,15 +870,29 @@ export function validarYConvertirJSON(
       ? resolucionNorma.leyesRelacionadas
       : undefined;
 
-    const codigoBOEResuelto =
-      !opcionesInternas?.preservarResultadoIntegro && resolucionNorma.codigoBOE !== 'BOE-A'
+    const boeDesdeNormaResuelta = resolverDatosBOEOficial(normaResuelta);
+
+    const codigoBOEResueltoRaw =
+      !opcionesInternas?.preservarResultadoIntegro &&
+      resolucionNorma.codigoBOE &&
+      resolucionNorma.codigoBOE !== 'BOE-A'
         ? resolucionNorma.codigoBOE
         : p.justificacionLegal?.codigoBOE || resolucionNorma.codigoBOE || 'BOE-A';
+    const codigoBOEResuelto =
+      (!codigoBOEResueltoRaw || codigoBOEResueltoRaw === 'BOE-A') && boeDesdeNormaResuelta?.codigoBOE
+        ? boeDesdeNormaResuelta.codigoBOE
+        : codigoBOEResueltoRaw;
 
-    const urlBOEResuelta =
-      !opcionesInternas?.preservarResultadoIntegro && resolucionNorma.urlBOE !== 'https://www.boe.es'
+    const urlBOEResueltaRaw =
+      !opcionesInternas?.preservarResultadoIntegro &&
+      resolucionNorma.urlBOE &&
+      resolucionNorma.urlBOE !== 'https://www.boe.es'
         ? resolucionNorma.urlBOE
         : p.justificacionLegal?.urlBOE || resolucionNorma.urlBOE || 'https://www.boe.es';
+    const urlBOEResuelta =
+      (!urlBOEResueltaRaw || urlBOEResueltaRaw === 'https://www.boe.es') && boeDesdeNormaResuelta?.urlBOE
+        ? boeDesdeNormaResuelta.urlBOE
+        : urlBOEResueltaRaw;
 
     const recursosRaw = Array.isArray(p.recursosArgumentacion)
       ? p.recursosArgumentacion
@@ -1114,11 +1129,21 @@ export function asegurarSeparacionYNormativaReserva(examen: ExamenCompleto): Exa
         ? [normaFinal]
         : p.leyesRelacionadas;
 
+    const boeDesdeNormaFinal = resolverDatosBOEOficial(normaFinal);
+    const codigoBOECandidato = legalExistente.codigoBOE || (p as any).codigoBOE || '';
+    const urlBOECandidata = legalExistente.urlBOE || (p as any).urlBOE || '';
+
     const justificacionLegal = {
       norma: normaFinal || 'Normativa Oficial BOE',
       articulo: legalExistente.articulo || (p as any).articulo || 'Precepto aplicable',
-      codigoBOE: legalExistente.codigoBOE || (p as any).codigoBOE || 'BOE-A',
-      urlBOE: legalExistente.urlBOE || (p as any).urlBOE || 'https://www.boe.es',
+      codigoBOE:
+        (!codigoBOECandidato || codigoBOECandidato === 'BOE-A') && boeDesdeNormaFinal?.codigoBOE
+          ? boeDesdeNormaFinal.codigoBOE
+          : codigoBOECandidato || 'BOE-A',
+      urlBOE:
+        (!urlBOECandidata || urlBOECandidata === 'https://www.boe.es') && boeDesdeNormaFinal?.urlBOE
+          ? boeDesdeNormaFinal.urlBOE
+          : urlBOECandidata || 'https://www.boe.es',
       fundamento:
         legalExistente.fundamento ||
         (p as any).fundamento ||
@@ -1578,6 +1603,126 @@ export function unificarDosSupuestos(
   });
 }
 
+export interface ParteContextoSupuesto {
+  id: string;
+  etiquetaCorta: string;
+  numeroRomano: string;
+  titulo: string;
+  rangoTexto: string;
+  preguntaInicio: number | null;
+  preguntaFin: number | null;
+  encabezadoOriginal: string;
+  contenido: string;
+  textoCompleto: string;
+}
+
+/**
+ * Divide un `contextoCaso` unificado en partes individuales cuando contiene encabezados
+ * con el patrón `=== PARTE [I|II|III|IV|...] (Preguntas X a Y): ... ===`.
+ * Si es un supuesto individual (menos de 2 partes detectadas), devuelve `[]` para mantener
+ * la vista tradicional sin pestañas.
+ */
+export function parsearPartesContextoSupuesto(contextoCaso?: string): ParteContextoSupuesto[] {
+  if (!contextoCaso || !contextoCaso.trim()) return [];
+
+  const textoNormalizado = contextoCaso.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const regexEncabezado =
+    /^===\s*PARTE\s+([IVXLCDM]+|\d+)\s*(?:\(([^)]*)\))?\s*(?::\s*(.*?))?\s*===$/gim;
+
+  const coincidencias: Array<{
+    index: number;
+    finEncabezado: number;
+    encabezadoOriginal: string;
+    numeroRomano: string;
+    rangoTexto: string;
+    titulo: string;
+  }> = [];
+
+  let match: RegExpExecArray | null;
+  while ((match = regexEncabezado.exec(textoNormalizado)) !== null) {
+    coincidencias.push({
+      index: match.index,
+      finEncabezado: match.index + match[0].length,
+      encabezadoOriginal: match[0].trim(),
+      numeroRomano: (match[1] || '').toUpperCase(),
+      rangoTexto: (match[2] || '').trim(),
+      titulo: (match[3] || '').trim(),
+    });
+  }
+
+  if (coincidencias.length < 2) {
+    return [];
+  }
+
+  return coincidencias.map((actual, idx) => {
+    const siguiente = coincidencias[idx + 1];
+    const cuerpoBruto = textoNormalizado.slice(
+      actual.finEncabezado,
+      siguiente ? siguiente.index : textoNormalizado.length
+    );
+
+    // Eliminar únicamente las líneas separadoras "--------" entre partes sin alterar el texto del relato
+    const contenido = cuerpoBruto
+      .replace(/^\s*\n+/, '')
+      .replace(/\n+\s*-{3,}\s*\n*$/, '')
+      .replace(/^\s*-{3,}\s*\n+/, '')
+      .trim();
+
+    let preguntaInicio: number | null = null;
+    let preguntaFin: number | null = null;
+    const matchRango = actual.rangoTexto.match(/(?:preguntas?\s*)?(\d+)\s*(?:a|-|–|—)\s*(\d+)/i);
+    if (matchRango) {
+      preguntaInicio = parseInt(matchRango[1], 10);
+      preguntaFin = parseInt(matchRango[2], 10);
+    } else {
+      const matchUnica = actual.rangoTexto.match(/pregunta\s*(\d+)/i);
+      if (matchUnica) {
+        preguntaInicio = parseInt(matchUnica[1], 10);
+        preguntaFin = preguntaInicio;
+      }
+    }
+
+    const textoCompleto = contenido
+      ? `${actual.encabezadoOriginal}\n${contenido}`
+      : actual.encabezadoOriginal;
+
+    return {
+      id: `parte-${idx}`,
+      etiquetaCorta: `Parte ${actual.numeroRomano}`,
+      numeroRomano: actual.numeroRomano,
+      titulo: actual.titulo,
+      rangoTexto: actual.rangoTexto,
+      preguntaInicio,
+      preguntaFin,
+      encabezadoOriginal: actual.encabezadoOriginal,
+      contenido,
+      textoCompleto,
+    };
+  });
+}
+
+/**
+ * Devuelve el `id` de la pestaña de supuesto cuya franja de preguntas contiene `numeroPregunta`,
+ * o `null` si es pregunta de reserva o no coincide con ningún rango.
+ */
+export function obtenerParteActivaParaPregunta(
+  partes: ParteContextoSupuesto[],
+  numeroPregunta?: number | null,
+  esReserva?: boolean
+): string | null {
+  if (!partes.length || esReserva || typeof numeroPregunta !== 'number' || numeroPregunta <= 0) {
+    return null;
+  }
+  const encontrada = partes.find(
+    (p) =>
+      p.preguntaInicio !== null &&
+      p.preguntaFin !== null &&
+      numeroPregunta >= p.preguntaInicio &&
+      numeroPregunta <= p.preguntaFin
+  );
+  return encontrada ? encontrada.id : null;
+}
+
 /**
  * Parsea un texto crudo que puede ser JSON puro, JSON dentro de texto,
  * o texto formateado estilo examen (1. Enunciado / A) B) C) D) Solución: X).
@@ -1684,13 +1829,23 @@ function detectarFundamentacionLegal(
   );
 
   if (!esNormaGenerica(resolucion.norma)) {
+    const boeOficial = resolverDatosBOEOficial(resolucion.norma);
     return {
-      norma: resolucion.norma,
+      norma: boeOficial?.norma || resolucion.norma,
       articulo,
-      codigoBOE: resolucion.codigoBOE || 'BOE-A',
-      urlBOE: resolucion.urlBOE || 'https://www.boe.es',
-      fundamento: explicacionLimpia || `Fundamentado en ${resolucion.norma} (www.boe.es).`,
-      leyesRelacionadas: resolucion.leyesRelacionadas.length > 0 ? resolucion.leyesRelacionadas : [resolucion.norma],
+      codigoBOE:
+        (resolucion.codigoBOE && resolucion.codigoBOE !== 'BOE-A' ? resolucion.codigoBOE : undefined) ||
+        boeOficial?.codigoBOE ||
+        'BOE-A',
+      urlBOE:
+        (resolucion.urlBOE && resolucion.urlBOE !== 'https://www.boe.es' ? resolucion.urlBOE : undefined) ||
+        boeOficial?.urlBOE ||
+        'https://www.boe.es',
+      fundamento: explicacionLimpia || `Fundamentado en ${boeOficial?.norma || resolucion.norma} (www.boe.es).`,
+      leyesRelacionadas:
+        resolucion.leyesRelacionadas.length > 0
+          ? resolucion.leyesRelacionadas
+          : [boeOficial?.norma || resolucion.norma],
     };
   }
 
@@ -1698,27 +1853,40 @@ function detectarFundamentacionLegal(
   if (textoSupuesto) {
     const normaSupuesto = extraerNormaExplicitaDeTexto(textoSupuesto);
     if (normaSupuesto) {
+      const boeSupuesto = resolverDatosBOEOficial(normaSupuesto.norma);
       return {
-        norma: normaSupuesto.norma,
+        norma: boeSupuesto?.norma || normaSupuesto.norma,
         articulo,
-        codigoBOE: normaSupuesto.codigoBOE || 'BOE-A',
-        urlBOE: normaSupuesto.urlBOE || 'https://www.boe.es',
-        fundamento: explicacionLimpia || `Fundamentado en ${normaSupuesto.norma} (www.boe.es).`,
-        leyesRelacionadas: [normaSupuesto.norma],
+        codigoBOE:
+          (normaSupuesto.codigoBOE && normaSupuesto.codigoBOE !== 'BOE-A' ? normaSupuesto.codigoBOE : undefined) ||
+          boeSupuesto?.codigoBOE ||
+          'BOE-A',
+        urlBOE:
+          (normaSupuesto.urlBOE && normaSupuesto.urlBOE !== 'https://www.boe.es' ? normaSupuesto.urlBOE : undefined) ||
+          boeSupuesto?.urlBOE ||
+          'https://www.boe.es',
+        fundamento: explicacionLimpia || `Fundamentado en ${boeSupuesto?.norma || normaSupuesto.norma} (www.boe.es).`,
+        leyesRelacionadas: [boeSupuesto?.norma || normaSupuesto.norma],
       };
     }
   }
 
-  // 3. Fallback temático seguro (Informática, Ofimática, etc.) sin falsos positivos normativos
-  const normaDeducida = deducirNormaOTemaDesdeTexto(`${explicacionLimpia} ${enunciadoLimpio} ${tituloLimpio}`);
+  // 3. Fallback temático seguro (Informática, Ofimática, etc.) priorizando Justificación -> Enunciado -> Título
+  // y enriqueciendo siempre codigoBOE/urlBOE desde el diccionario oficial del BOE si coincide con una ley conocida
+  const normaDeducida =
+    (explicacionLimpia ? deducirNormaOTemaDesdeTexto(explicacionLimpia) : null) ||
+    (enunciadoLimpio ? deducirNormaOTemaDesdeTexto(enunciadoLimpio) : null) ||
+    (tituloLimpio ? deducirNormaOTemaDesdeTexto(tituloLimpio) : null);
   if (normaDeducida) {
+    const boeDeducido = resolverDatosBOEOficial(normaDeducida);
+    const normaFinalDeducida = boeDeducido?.norma || normaDeducida;
     return {
-      norma: normaDeducida,
+      norma: normaFinalDeducida,
       articulo,
-      codigoBOE: 'BOE-A',
-      urlBOE: 'https://www.boe.es',
-      fundamento: explicacionLimpia || `Fundamentado en ${normaDeducida}.`,
-      leyesRelacionadas: [normaDeducida],
+      codigoBOE: boeDeducido?.codigoBOE || 'BOE-A',
+      urlBOE: boeDeducido?.urlBOE || 'https://www.boe.es',
+      fundamento: explicacionLimpia || `Fundamentado en ${normaFinalDeducida}.`,
+      leyesRelacionadas: [normaFinalDeducida],
     };
   }
 
@@ -2366,27 +2534,27 @@ export function desglosarJustificacionEjemploYRegla(texto: string): {
     return { justificacion: '' };
   }
 
-  // Definir los patrones de los 5 encabezados posibles
+  // Definir los patrones de los 5 encabezados posibles (usando espacio horizontal [ \t]* para nunca recortar viñetas "- a)" ni la palabra "Oficial")
   const seccionesDef = [
     {
       tipo: 'convocatoria' as const,
-      regex: /(?:^|\n)\s*(?:convocatoria(?:s)?(?:\s+oficial(?:es)?)?|origen\s+convocatoria|aparici[oó]n|a[ñn]o\s+convocatoria)[\s\:\-]+/i,
+      regex: /(?:^|\n)[ \t]*(?:[\*\_\#\-\•]+[ \t]*)?(?:convocatoria(?:s)?(?:\s+oficial(?:es)?)?|origen\s+convocatoria|aparici[oó]n|a[ñn]o\s+convocatoria)[\*\_]*[ \t]*:[ \t]*[\*\_]*[ \t]*/i,
     },
     {
       tipo: 'justificacion' as const,
-      regex: /(?:^|\n)\s*(?:justificaci[oó]n(?:\s+oficial|\s+legal)?|argumentaci[oó]n(?:\s+legal)?|fundamentaci[oó]n(?:\s+legal|\s+boe)?|explicaci[oó]n|fundamento|motivo)[\s\:\-]+/i,
+      regex: /(?:^|\n)[ \t]*(?:[\*\_\#\-\•]+[ \t]*)?(?:justificaci[oó]n(?:\s+oficial|\s+legal)?|argumentaci[oó]n(?:\s+legal)?|fundamentaci[oó]n(?:\s+legal|\s+boe)?|explicaci[oó]n|fundamento|motivo)[\*\_]*[ \t]*:[ \t]*[\*\_]*[ \t]*/i,
     },
     {
       tipo: 'distractores' as const,
-      regex: /(?:^|\n)\s*(?:distractor(?:es)?|an[aá]lisis\s+(?:de\s+)?distractor(?:es)?|error(?:es)?\s+distractor(?:es)?|trampas?(?:\s+del\s+tribunal)?)[\s\:\-]*/i,
+      regex: /(?:^|\n)[ \t]*(?:[\*\_\#\-\•]+[ \t]*)?(?:distractor(?:es)?|an[aá]lisis\s+(?:de\s+)?distractor(?:es)?|error(?:es)?\s+distractor(?:es)?|trampas?(?:\s+del\s+tribunal)?)[\*\_]*[ \t]*:[ \t]*[\*\_]*[ \t]*/i,
     },
     {
       tipo: 'ejemplo' as const,
-      regex: /(?:^|\n)\s*(?:ejemplo\s+pr[aá]ctico|caso\s+pr[aá]ctico|aplicaci[oó]n(?:\s+pr[aá]ctica|\s+al\s+caso)?|supuesto\s+pr[aá]ctico)[\s\:\-]*/i,
+      regex: /(?:^|\n)[ \t]*(?:[\*\_\#\-\•]+[ \t]*)?(?:ejemplo\s+pr[aá]ctico|caso\s+pr[aá]ctico|aplicaci[oó]n(?:\s+pr[aá]ctica|\s+al\s+caso)?|supuesto\s+pr[aá]ctico)[\*\_]*[ \t]*:[ \t]*[\*\_]*[ \t]*/i,
     },
     {
       tipo: 'regla' as const,
-      regex: /(?:^|\n)\s*(?:regla\s+mnemot[eé]cnica|mnemot[eé]cnia|f[oó]rmula(?:\s+visual)?|esquema(?:\s+r[aá]pido)?|truco)[\s\:\-]*/i,
+      regex: /(?:^|\n)[ \t]*(?:[\*\_\#\-\•]+[ \t]*)?(?:regla\s+mnemot[eé]cnica|mnemot[eé]cnia|f[oó]rmula(?:\s+visual)?|esquema(?:\s+r[aá]pido)?|truco)[\*\_]*[ \t]*:[ \t]*[\*\_]*[ \t]*/i,
     },
   ];
 
@@ -2680,9 +2848,10 @@ export function extraerPlantillaDeRespuestasCompleta(
         continue;
       }
 
-      // A0) Convocatorias oficiales o si es inédita: "convocatoria: AGE 2019 libre..." o "convocatoria: Inédita"
+      // A0) Convocatorias oficiales o si es inédita: "Convocatoria: Oficial adaptada (patrón C1 AGE)" o "Convocatoria: Inédita"
+      // Captura íntegra tras los dos puntos sin recortar la palabra "Oficial"
       const convMatch = l.match(
-        /^(?:convocatoria(?:s)?(?:\s+oficial(?:es)?)?|origen\s+convocatoria|aparici[oó]n|a[ñn]o\s+convocatoria)[\s\:\-]*(.*)$/i
+        /^(?:[\*\_\#\-\•]+\s*)?(?:convocatoria(?:s)?(?:\s+oficial(?:es)?)?|origen\s+convocatoria|aparici[oó]n|a[ñn]o\s+convocatoria)[\*\_]*(?:[ \t]*:[ \t]*[\*\_]*[ \t]*|[ \t]+\-[ \t]+)(.*)$/i
       );
       if (convMatch) {
         ultimoTipoCampo = 'convocatoria';
@@ -2699,9 +2868,9 @@ export function extraerPlantillaDeRespuestasCompleta(
         continue;
       }
 
-      // A0.1) Análisis de distractores: "distractor: A: cambia término X por Y..." o "Distractores:" solo en línea
+      // A0.1) Análisis de distractores: "Distractores:" o "Distractores: - a) ..." sin consumir el guion de la primera viñeta
       const distMatch = l.match(
-        /^(?:distractor(?:es)?|an[aá]lisis\s+(?:de\s+)?distractor(?:es)?|error(?:es)?\s+distractor(?:es)?|trampas?(?:\s+del\s+tribunal)?)[\s\:\-]*(.*)$/i
+        /^(?:[\*\_\#\-\•]+\s*)?(?:distractor(?:es)?|an[aá]lisis\s+(?:de\s+)?distractor(?:es)?|error(?:es)?\s+distractor(?:es)?|trampas?(?:\s+del\s+tribunal)?)[\*\_]*[ \t]*:[ \t]*[\*\_]*[ \t]*(.*)$/i
       );
       if (distMatch) {
         ultimoTipoCampo = 'distractor';
@@ -2724,7 +2893,7 @@ export function extraerPlantillaDeRespuestasCompleta(
 
       // A1) Regla mnemotécnica debajo de ejemplo práctico
       const reglaMatch = l.match(
-        /^(?:regla\s+mnemot[eé]cnica|mnemot[eé]cnia|f[oó]rmula(?:\s+visual)?|esquema(?:\s+r[aá]pido)?|truco)[\s\:\-]*(.*)$/i
+        /^(?:[\*\_\#\-\•]+\s*)?(?:regla\s+mnemot[eé]cnica|mnemot[eé]cnia|f[oó]rmula(?:\s+visual)?|esquema(?:\s+r[aá]pido)?|truco)[\*\_]*(?:[ \t]*:[ \t]*[\*\_]*[ \t]*|[ \t]+\-[ \t]+)(.*)$/i
       );
       if (reglaMatch) {
         ultimoTipoCampo = 'regla_mnemotecnica';
@@ -2743,7 +2912,7 @@ export function extraerPlantillaDeRespuestasCompleta(
 
       // A2) Ejemplo práctico debajo de argumentación legal
       const ejMatch = l.match(
-        /^(?:ejemplo\s+pr[aá]ctico|caso\s+pr[aá]ctico|aplicaci[oó]n(?:\s+pr[aá]ctica|\s+al\s+caso)?|supuesto\s+pr[aá]ctico)[\s\:\-]*(.*)$/i
+        /^(?:[\*\_\#\-\•]+\s*)?(?:ejemplo\s+pr[aá]ctico|caso\s+pr[aá]ctico|aplicaci[oó]n(?:\s+pr[aá]ctica|\s+al\s+caso)?|supuesto\s+pr[aá]ctico)[\*\_]*(?:[ \t]*:[ \t]*[\*\_]*[ \t]*|[ \t]+\-[ \t]+)(.*)$/i
       );
       if (ejMatch) {
         ultimoTipoCampo = 'ejemplo_practico';
@@ -2762,7 +2931,7 @@ export function extraerPlantillaDeRespuestasCompleta(
 
       // A3) Detección de línea de Justificación / Argumentación legal / Explicación
       const justifMatch = l.match(
-        /^(?:justificaci[oó]n(?:\s+oficial|\s+legal)?|argumentaci[oó]n(?:\s+legal)?|fundamentaci[oó]n(?:\s+legal|\s+boe)?|explicaci[oó]n|fundamento|motivo)[\s\:\-]*(.*)$/i
+        /^(?:[\*\_\#\-\•]+\s*)?(?:justificaci[oó]n(?:\s+oficial|\s+legal)?|argumentaci[oó]n(?:\s+legal)?|fundamentaci[oó]n(?:\s+legal|\s+boe)?|explicaci[oó]n|fundamento|motivo)[\*\_]*(?:[ \t]*:[ \t]*[\*\_]*[ \t]*|[ \t]+\-[ \t]+)(.*)$/i
       );
       if (justifMatch) {
         ultimoTipoCampo = 'justificacion';
@@ -2846,7 +3015,15 @@ export function extraerPlantillaDeRespuestasCompleta(
       }
 
       // F) Continuación de justificación, ejemplo práctico, regla mnemotécnica, distractor o convocatoria según ultimoTipoCampo
-      const esNuevaClave = /(?:^|\s)(?:#?\d{1,3}|R\d{1,2})\s*[\.\-\:\)\=\/]\s*[A-Da-d]\b/i.test(l);
+      // Nunca descartar viñetas de distractores ("- a) ...", "b) ...") aunque citen apartados tipo "art. 14.2.a)"
+      const esVinietaDistractor =
+        ultimoTipoCampo === 'distractor' &&
+        /^\s*(?:[\-\*\•]\s*)?[a-d]\s*[\)\.\:\-]/i.test(l);
+      const esLineaVinieta = /^\s*[\-\*\•]\s+/.test(l);
+      const esNuevaClave =
+        !esVinietaDistractor &&
+        !esLineaVinieta &&
+        /(?:^|\s)(?:#?\d{1,3}|R\d{1,2})\s*[\.\-\:\)\=\/]\s*[A-Da-d]\b/i.test(l);
       if (!esNuevaClave && ultimoNumeroPregunta !== null) {
         if (ultimoTipoCampo === 'convocatoria') {
           const textoLimpio = limpiarBracketsPlantilla(l);
@@ -3216,8 +3393,13 @@ function parsearPreguntasDesdeTextoPlano(
 ): ExamenCompleto | null {
   if (!txt || txt.trim().length < 20) return null;
 
-  // Normalizar saltos de línea preservando el documento original
-  const lineasBrutas = txt.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  // Limpieza preventiva de etiquetas internas de citación ([cite:...]) al importar el .txt
+  // y normalización de saltos de línea preservando el documento original
+  const txtSanitizado = txt
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\[cite:[^\]]*\]/gi, '');
+  const lineasBrutas = txtSanitizado.split('\n');
   const lineasLimpias = lineasBrutas.map((l) => l.trim());
 
   // 1. Localizar dónde empieza el cuestionario de preguntas
@@ -3572,6 +3754,7 @@ function parsearPreguntasDesdeTextoPlano(
     if (esEncabezadoReservaGeneral(linea)) {
       cerrarPreguntaActual();
       preguntaActual = null;
+      enDistractoresInline = false;
       enSeccionReserva = true;
       contadorReserva = 1;
       continue;
@@ -3688,6 +3871,7 @@ function parsearPreguntasDesdeTextoPlano(
           esAnulada,
           opciones: [],
         };
+        enDistractoresInline = false;
         continue;
       }
     }
@@ -3700,9 +3884,9 @@ function parsearPreguntasDesdeTextoPlano(
       continue;
     }
 
-    // Detectar análisis de distractores / errores del tribunal (epígrafe "distractor:")
+    // Detectar análisis de distractores / errores del tribunal (epígrafe "Distractores:" sin consumir el guion de "- a)")
     const distMatch = linea.match(
-      /^(?:distractor(?:es)?|an[aá]lisis\s+(?:de\s+)?distractor(?:es)?|error(?:es)?\s+distractor(?:es)?|trampas?(?:\s+del\s+tribunal)?)[\s\:\-]*(.*)$/i
+      /^(?:[\*\_\#\-\•]+\s*)?(?:distractor(?:es)?|an[aá]lisis\s+(?:de\s+)?distractor(?:es)?|error(?:es)?\s+distractor(?:es)?|trampas?(?:\s+del\s+tribunal)?)[\*\_]*[ \t]*:[ \t]*[\*\_]*[ \t]*(.*)$/i
     );
     if (distMatch && preguntaActual) {
       enDistractoresInline = true;
@@ -3717,7 +3901,47 @@ function parsearPreguntasDesdeTextoPlano(
       continue;
     }
 
-    // Si estamos en la sección de distractores inline, acumular viñetas tipo "- a) [Error...]" o "a) [Error...]"
+    // Detectar convocatoria oficial o singularidad inédita (epígrafe "Convocatoria:" preservando íntegramente "Oficial ...")
+    const convMatch = linea.match(
+      /^(?:[\*\_\#\-\•]+\s*)?(?:convocatoria(?:s)?(?:\s+oficial(?:es)?)?|origen\s+convocatoria|aparici[oó]n|a[ñn]o\s+convocatoria)[\*\_]*(?:[ \t]*:[ \t]*[\*\_]*[ \t]*|[ \t]+\-[ \t]+)(.*)$/i
+    );
+    if (convMatch && preguntaActual) {
+      enDistractoresInline = false;
+      preguntaActual.convocatoriasAparecida = limpiarBracketsPlantilla(convMatch[1]);
+      continue;
+    }
+
+    // Detectar explicación, justificación oficial o fundamentación legal
+    const expMatch = linea.match(
+      /^(?:[\*\_\#\-\•]+\s*)?(?:justificaci[oó]n(?:\s+oficial|\s+legal)?|argumentaci[oó]n(?:\s+legal)?|fundamentaci[oó]n(?:\s+legal|\s+boe)?|explicaci[oó]n|fundamento|art[íi]culo)[\*\_]*(?:[ \t]*:[ \t]*[\*\_]*[ \t]*|[ \t]+\-[ \t]+)(.*)$/i
+    );
+    if (expMatch && preguntaActual) {
+      enDistractoresInline = false;
+      preguntaActual.explicacion = limpiarBracketsPlantilla(expMatch[1]);
+      continue;
+    }
+
+    // Detectar ejemplo práctico o aplicación al caso concreto
+    const ejMatch = linea.match(
+      /^(?:[\*\_\#\-\•]+\s*)?(?:ejemplo\s+pr[aá]ctico|caso\s+pr[aá]ctico|aplicaci[oó]n(?:\s+pr[aá]ctica|\s+al\s+caso)?|supuesto\s+pr[aá]ctico)[\*\_]*(?:[ \t]*:[ \t]*[\*\_]*[ \t]*|[ \t]+\-[ \t]+)(.*)$/i
+    );
+    if (ejMatch && preguntaActual) {
+      enDistractoresInline = false;
+      preguntaActual.ejemploPractico = limpiarBracketsPlantilla(ejMatch[1]);
+      continue;
+    }
+
+    // Detectar regla mnemotécnica, fórmula visual o esquema rápido de 2 líneas
+    const reglaMatch = linea.match(
+      /^(?:[\*\_\#\-\•]+\s*)?(?:regla\s+mnemot[eé]cnica|mnemot[eé]cnia|regla|f[oó]rmula(?:\s+visual)?|esquema(?:\s+r[aá]pido)?|truco)[\*\_]*(?:[ \t]*:[ \t]*[\*\_]*[ \t]*|[ \t]+\-[ \t]+)(.*)$/i
+    );
+    if (reglaMatch && preguntaActual) {
+      enDistractoresInline = false;
+      preguntaActual.reglaMnemotecnica = limpiarBracketsPlantilla(reglaMatch[1]);
+      continue;
+    }
+
+    // Si estamos en la sección de distractores inline, capturar TODAS las viñetas (- a), - b), - c), - d)) y sus continuaciones
     if (enDistractoresInline && preguntaActual) {
       const distItemMatch = linea.match(/^([\-\*\•\s]*[A-Da-d][\s\:\)\.\-]+)(.*)$/);
       if (distItemMatch) {
@@ -3729,46 +3953,12 @@ function parsearPreguntasDesdeTextoPlano(
         preguntaActual.analisisDistractores = (preguntaActual.analisisDistractores ? preguntaActual.analisisDistractores + '\n' : '') + itemFormateado;
         continue;
       }
-    }
-
-    // Detectar convocatoria oficial o singularidad inédita (epígrafe "convocatoria:")
-    const convMatch = linea.match(
-      /^(?:convocatoria(?:s)?(?:\s+oficial(?:es)?)?|origen\s+convocatoria|aparici[oó]n|a[ñn]o\s+convocatoria)[\s\:\-]*(.*)$/i
-    );
-    if (convMatch && preguntaActual) {
-      enDistractoresInline = false;
-      preguntaActual.convocatoriasAparecida = limpiarBracketsPlantilla(convMatch[1]);
-      continue;
-    }
-
-    // Detectar explicación, justificación oficial o fundamentación legal
-    const expMatch = linea.match(
-      /^(?:justificaci[oó]n(?:\s+oficial|\s+legal)?|argumentaci[oó]n(?:\s+legal)?|fundamentaci[oó]n(?:\s+legal|\s+boe)?|explicaci[oó]n|fundamento|art[íi]culo)[\s\:\-]*(.*)$/i
-    );
-    if (expMatch && preguntaActual) {
-      enDistractoresInline = false;
-      preguntaActual.explicacion = limpiarBracketsPlantilla(expMatch[1]);
-      continue;
-    }
-
-    // Detectar ejemplo práctico o aplicación al caso concreto
-    const ejMatch = linea.match(
-      /^(?:ejemplo\s+pr[aá]ctico|caso\s+pr[aá]ctico|aplicaci[oó]n(?:\s+pr[aá]ctica|\s+al\s+caso)?|supuesto\s+pr[aá]ctico)[\s\:\-]*(.*)$/i
-    );
-    if (ejMatch && preguntaActual) {
-      enDistractoresInline = false;
-      preguntaActual.ejemploPractico = limpiarBracketsPlantilla(ejMatch[1]);
-      continue;
-    }
-
-    // Detectar regla mnemotécnica, fórmula visual o esquema rápido de 2 líneas
-    const reglaMatch = linea.match(
-      /^(?:regla\s+mnemot[eé]cnica|mnemot[eé]cnia|regla|f[oó]rmula(?:\s+visual)?|esquema(?:\s+r[aá]pido)?|truco)[\s\:\-]*(.*)$/i
-    );
-    if (reglaMatch && preguntaActual) {
-      enDistractoresInline = false;
-      preguntaActual.reglaMnemotecnica = limpiarBracketsPlantilla(reglaMatch[1]);
-      continue;
+      // Continuación multilínea dentro de Distractores
+      const textoCont = limpiarBracketsPlantilla(linea);
+      if (textoCont) {
+        preguntaActual.analisisDistractores = (preguntaActual.analisisDistractores ? preguntaActual.analisisDistractores + '\n' : '') + textoCont;
+        continue;
+      }
     }
 
     // Detectar opciones estrictamente al inicio de nueva línea (protegiendo continuaciones tipo "a) y b) son correctas")

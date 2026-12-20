@@ -19,6 +19,8 @@ import {
   convertirRespuestasAPreguntaId,
   deducirCategoriaExamen,
   resolverOpcionCanonicaId,
+  parsearPartesContextoSupuesto,
+  obtenerParteActivaParaPregunta,
 } from '../utils/jsonExamHelper';
 import {
   LISTA_10_TEMAS_INFORMATICA_NORMALIZADOS,
@@ -208,6 +210,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
   const [avisoRapidoPreguntaId, setAvisoRapidoPreguntaId] = useState<number | null>(null);
   const [simulacroFinalizado, setSimulacroFinalizado] = useState<boolean>(false);
   const [mostrarRelatoSupuestoEnPregunta, setMostrarRelatoSupuestoEnPregunta] = useState<boolean>(true);
+  const [pestanaSupuestoSimActiva, setPestanaSupuestoSimActiva] = useState<string>('parte-0');
   const [preguntaModalJustificacion, setPreguntaModalJustificacion] = useState<number | null>(null);
   const [preguntaParaSelectorLeyes, setPreguntaParaSelectorLeyes] = useState<PreguntaExamen | null>(null);
   const [mostrarConfirmarEvaluacion, setMostrarConfirmarEvaluacion] = useState<boolean>(false);
@@ -227,6 +230,36 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
       onToggleModoLectura(false);
     }
   }, [simulacroActivo, pestanaSimulacro, modoLectura, onToggleModoLectura]);
+
+  const partesContextoSupuestoSim = useMemo(
+    () => parsearPartesContextoSupuesto(simulacroActivo?.contextoCaso),
+    [simulacroActivo?.contextoCaso]
+  );
+
+  // Sincronizar automáticamente la pestaña del supuesto unificado con la pregunta activa de la 2.ª parte
+  useEffect(() => {
+    if (partesContextoSupuestoSim.length < 2 || !simulacroActivo) return;
+    const preguntaEnCurso = preguntasExtendidasActivas[indicePreguntaActual];
+    const esDeSupuesto =
+      preguntaEnCurso?.bloqueSimulacro === 'parte2_ordinaria' ||
+      preguntaEnCurso?.bloqueSimulacro === 'parte2_reserva';
+    const numeroPregunta =
+      esDeSupuesto && !preguntaEnCurso?.esReserva ? preguntaEnCurso?.numeroEnBloque : null;
+    const parteObjetivo = obtenerParteActivaParaPregunta(
+      partesContextoSupuestoSim,
+      numeroPregunta,
+      preguntaEnCurso?.esReserva
+    );
+    if (parteObjetivo) {
+      setPestanaSupuestoSimActiva(parteObjetivo);
+    } else {
+      setPestanaSupuestoSimActiva((actual) =>
+        actual === 'todos' || partesContextoSupuestoSim.some((p) => p.id === actual)
+          ? actual
+          : partesContextoSupuestoSim[0].id
+      );
+    }
+  }, [simulacroActivo?.id, indicePreguntaActual, partesContextoSupuestoSim, preguntasExtendidasActivas]);
 
   // Atajo Alt+L para activar/desactivar Modo Lectura durante el simulacro interactivo
   useEffect(() => {
@@ -2646,15 +2679,80 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
             </div>
 
             {mostrarRelatoSupuestoEnPregunta && (
-              <div
-                className={`mt-2 pt-2 border-t border-amber-200/70 dark:border-slate-700 text-slate-800 dark:text-slate-200 whitespace-pre-line font-medium ${
-                  modoLectura
-                    ? `max-w-3xl mx-auto text-center max-h-[20dvh] overflow-y-auto pr-1 ${claseRelatoModoLectura}`
-                    : 'text-xs sm:text-sm leading-relaxed'
-                }`}
-              >
-                {simulacroActivo.contextoCaso}
-              </div>
+              <>
+                {partesContextoSupuestoSim.length >= 2 && (
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-amber-200/70 dark:border-slate-700"
+                    role="tablist"
+                    aria-label="Partes del supuesto unificado"
+                  >
+                    {partesContextoSupuestoSim.map((parte) => {
+                      const estaActiva = pestanaSupuestoSimActiva === parte.id;
+                      return (
+                        <button
+                          key={parte.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={estaActiva}
+                          onClick={() => setPestanaSupuestoSimActiva(parte.id)}
+                          title={
+                            parte.titulo
+                              ? `${parte.etiquetaCorta} (${parte.rangoTexto}): ${parte.titulo}`
+                              : `${parte.etiquetaCorta} (${parte.rangoTexto})`
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1.5 border ${
+                            estaActiva
+                              ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
+                              : 'bg-white/85 dark:bg-slate-900/70 text-amber-950 dark:text-amber-200 border-amber-300/80 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                          }`}
+                        >
+                          <span>{parte.etiquetaCorta}</span>
+                          {parte.preguntaInicio !== null && parte.preguntaFin !== null && (
+                            <span
+                              className={`text-[10px] font-mono ${
+                                estaActiva
+                                  ? 'text-amber-100'
+                                  : 'text-amber-700/85 dark:text-amber-400/90'
+                              }`}
+                            >
+                              {parte.preguntaInicio === parte.preguntaFin
+                                ? `P.${parte.preguntaInicio}`
+                                : `P.${parte.preguntaInicio}-${parte.preguntaFin}`}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={pestanaSupuestoSimActiva === 'todos'}
+                      onClick={() => setPestanaSupuestoSimActiva('todos')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border ${
+                        pestanaSupuestoSimActiva === 'todos'
+                          ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 border-slate-900 dark:border-slate-300 shadow-2xs'
+                          : 'bg-white/70 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 border-amber-300/70 dark:border-amber-800/70 hover:bg-amber-100/70 dark:hover:bg-amber-900/40'
+                      }`}
+                    >
+                      Ver todo
+                    </button>
+                  </div>
+                )}
+                <div
+                  className={`mt-2 pt-2 border-t border-amber-200/70 dark:border-slate-700 text-slate-800 dark:text-slate-200 whitespace-pre-line font-medium ${
+                    modoLectura
+                      ? `max-w-3xl mx-auto text-center max-h-[20dvh] overflow-y-auto pr-1 ${claseRelatoModoLectura}`
+                      : 'text-xs sm:text-sm leading-relaxed'
+                  }`}
+                >
+                  {partesContextoSupuestoSim.length >= 2 && pestanaSupuestoSimActiva !== 'todos'
+                    ? (
+                        partesContextoSupuestoSim.find((p) => p.id === pestanaSupuestoSimActiva) ||
+                        partesContextoSupuestoSim[0]
+                      ).textoCompleto
+                    : simulacroActivo.contextoCaso}
+                </div>
+              </>
             )}
           </div>
         )}

@@ -28,6 +28,8 @@ import {
   validarOpcionesIncompletasExamen,
   normalizarMapaRespuestas,
   resolverOpcionCanonicaId,
+  parsearPartesContextoSupuesto,
+  obtenerParteActivaParaPregunta,
 } from '../utils/jsonExamHelper';
 import {
   leerDatoPersistenteSincrono,
@@ -265,6 +267,7 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
   const [nuevoTituloExamen, setNuevoTituloExamen] = useState('');
   const [mostrarCasoModoLectura, setMostrarCasoModoLectura] = useState(false);
   const [mostrarCasoVistaNormal, setMostrarCasoVistaNormal] = useState(true);
+  const [pestanaSupuestoActiva, setPestanaSupuestoActiva] = useState<string>('parte-0');
 
   const [historialPreguntasRecientes, setHistorialPreguntasRecientes] = useState<string[]>(() =>
     leerDatoPersistenteSincrono<string[]>('c1_historial_preguntas_recientes', [])
@@ -1376,6 +1379,43 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
       Boolean(examenActivo?.contextoCaso && mostrarCasoModoLectura)
     );
   }, [preguntaActual, tamanoModoLectura, examenActivo?.contextoCaso, mostrarCasoModoLectura]);
+
+  const partesContextoCaso = useMemo(
+    () => parsearPartesContextoSupuesto(examenActivo?.contextoCaso),
+    [examenActivo?.contextoCaso]
+  );
+
+  // Sincronizar automáticamente la pestaña visible del supuesto unificado con el número de pregunta activa
+  useEffect(() => {
+    if (partesContextoCaso.length < 2) return;
+    const numeroPreguntaActiva =
+      preguntaActual && !preguntaActual.esReserva
+        ? preguntaActual.id || safeIdx + 1
+        : null;
+    const parteObjetivo = obtenerParteActivaParaPregunta(
+      partesContextoCaso,
+      numeroPreguntaActiva,
+      preguntaActual?.esReserva
+    );
+    if (parteObjetivo) {
+      setPestanaSupuestoActiva(parteObjetivo);
+    } else {
+      setPestanaSupuestoActiva((actual) =>
+        actual === 'todos' || partesContextoCaso.some((p) => p.id === actual)
+          ? actual
+          : partesContextoCaso[0].id
+      );
+    }
+  }, [examenActivo?.id, safeIdx, preguntaActual?.id, preguntaActual?.esReserva, partesContextoCaso]);
+
+  const parteSupuestoSeleccionada =
+    partesContextoCaso.length >= 2 && pestanaSupuestoActiva !== 'todos'
+      ? partesContextoCaso.find((p) => p.id === pestanaSupuestoActiva) || partesContextoCaso[0]
+      : null;
+
+  const textoContextoSupuestoVisible = parteSupuestoSeleccionada
+    ? parteSupuestoSeleccionada.textoCompleto
+    : examenActivo?.contextoCaso || '';
 
   return (
     <div
@@ -2955,28 +2995,101 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                 )}
               </div>
               {(modoLectura ? mostrarCasoModoLectura : mostrarCasoVistaNormal) && (
-                <div
-                  className={
-                    modoLectura
-                      ? `${
-                          tamanoModoLectura === 'extra'
-                            ? 'text-sm sm:text-base'
-                            : tamanoModoLectura === 'muy_grande'
-                            ? 'text-xs sm:text-sm'
-                            : 'text-xs sm:text-[13px]'
-                        } max-h-[20dvh] overflow-y-auto pr-1 text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line pt-1.5 border-t border-amber-200/70 dark:border-amber-800/60`
-                      : 'text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-normal whitespace-pre-line pt-1.5 border-t border-amber-200/70 dark:border-amber-800/60'
-                  }
-                >
-                  <AnnotatedPlainTextViewer
-                    text={examenActivo.contextoCaso}
-                    seccion="contextoCaso"
-                    examenId={examenActivo.id}
-                    anotaciones={anotaciones}
-                    onGuardarAnotacion={handleGuardarAnotacion}
-                    onEliminarAnotacion={handleEliminarAnotacion}
-                  />
-                </div>
+                <>
+                  {partesContextoCaso.length >= 2 && (
+                    <div
+                      className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-amber-200/70 dark:border-amber-800/60"
+                      role="tablist"
+                      aria-label="Partes del supuesto unificado"
+                    >
+                      {partesContextoCaso.map((parte) => {
+                        const estaActiva = pestanaSupuestoActiva === parte.id;
+                        const correspondeAPreguntaActual =
+                          Boolean(preguntaActual && !preguntaActual.esReserva) &&
+                          obtenerParteActivaParaPregunta(
+                            partesContextoCaso,
+                            preguntaActual?.id || safeIdx + 1,
+                            preguntaActual?.esReserva
+                          ) === parte.id;
+                        return (
+                          <button
+                            key={parte.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={estaActiva}
+                            onClick={() => setPestanaSupuestoActiva(parte.id)}
+                            title={
+                              parte.titulo
+                                ? `${parte.etiquetaCorta} (${parte.rangoTexto}): ${parte.titulo}`
+                                : `${parte.etiquetaCorta} (${parte.rangoTexto})`
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1.5 border ${
+                              estaActiva
+                                ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
+                                : 'bg-white/85 dark:bg-slate-900/70 text-amber-950 dark:text-amber-200 border-amber-300/80 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                            }`}
+                          >
+                            <span>{parte.etiquetaCorta}</span>
+                            {parte.preguntaInicio !== null && parte.preguntaFin !== null && (
+                              <span
+                                className={`text-[10px] font-mono ${
+                                  estaActiva
+                                    ? 'text-amber-100'
+                                    : 'text-amber-700/85 dark:text-amber-400/90'
+                                }`}
+                              >
+                                {parte.preguntaInicio === parte.preguntaFin
+                                  ? `P.${parte.preguntaInicio}`
+                                  : `P.${parte.preguntaInicio}-${parte.preguntaFin}`}
+                              </span>
+                            )}
+                            {correspondeAPreguntaActual && !estaActiva && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-amber-500"
+                                title="Corresponde a la pregunta activa"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={pestanaSupuestoActiva === 'todos'}
+                        onClick={() => setPestanaSupuestoActiva('todos')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border ${
+                          pestanaSupuestoActiva === 'todos'
+                            ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 border-slate-900 dark:border-slate-300 shadow-2xs'
+                            : 'bg-white/70 dark:bg-slate-900/50 text-slate-700 dark:text-slate-300 border-amber-300/70 dark:border-amber-800/70 hover:bg-amber-100/70 dark:hover:bg-amber-900/40'
+                        }`}
+                      >
+                        Ver todo
+                      </button>
+                    </div>
+                  )}
+                  <div
+                    className={
+                      modoLectura
+                        ? `${
+                            tamanoModoLectura === 'extra'
+                              ? 'text-sm sm:text-base'
+                              : tamanoModoLectura === 'muy_grande'
+                              ? 'text-xs sm:text-sm'
+                              : 'text-xs sm:text-[13px]'
+                          } max-h-[20dvh] overflow-y-auto pr-1 text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line pt-1.5 border-t border-amber-200/70 dark:border-amber-800/60`
+                        : 'text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-normal whitespace-pre-line pt-1.5 border-t border-amber-200/70 dark:border-amber-800/60'
+                    }
+                  >
+                    <AnnotatedPlainTextViewer
+                      text={textoContextoSupuestoVisible}
+                      seccion="contextoCaso"
+                      examenId={examenActivo.id}
+                      anotaciones={anotaciones}
+                      onGuardarAnotacion={handleGuardarAnotacion}
+                      onEliminarAnotacion={handleEliminarAnotacion}
+                    />
+                  </div>
+                </>
               )}
             </div>
           )}
