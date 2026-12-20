@@ -1,5 +1,9 @@
 export type ConvocatoriaAmbito = 'AGE' | 'CAM' | 'AMBOS';
 
+import type { BloqueCatalogoId, CodigoLeyCanonica } from './constants/catalogoMaestroC1';
+
+export type { BloqueCatalogoId, CodigoLeyCanonica };
+
 export type TipoPrueba = 'unitario' | 'supuesto';
 
 export type DificultadPrueba = 'estandar' | 'trampa_tribunal' | 'plazos';
@@ -82,6 +86,12 @@ export interface PreguntaExamen {
   convocatoriasAparecida?: string; // Convocatorias oficiales en que ha aparecido o si es inédita (epígrafe "convocatoria:")
   leyesRelacionadas?: string[]; // Leyes o temas del temario de informática vinculados
   recursosArgumentacion?: RecursoArgumentacionPregunta[]; // Enlaces web y ficheros locales adjuntos para la argumentación de la pregunta
+  // Catalogación estructurada Nivel A (100% opcional y retrocompatible con esquema v3.8)
+  bloque?: BloqueCatalogoId;
+  temaId?: string | null;
+  ley?: CodigoLeyCanonica;
+  leyesSecundarias?: CodigoLeyCanonica[];
+  requiereContexto?: boolean;
 }
 
 export type TipoItemAlmacen =
@@ -256,6 +266,12 @@ export interface ExamenCompleto {
   importante?: boolean; // Marcado con estrella como test importante / relevante para filtrado rápido
   usosRegistrados?: UsoModuloRegistrado[]; // Trazabilidad informativa de usos del módulo (no genera intentos ni altera estadísticas globales)
   modulosOrigen?: ModuloOrigenUnificado[]; // Trazabilidad de módulos originales integrados en un examen unificado / transversal
+  // Catalogación estructurada Nivel B (100% opcional y retrocompatible con esquema v3.8)
+  bloque?: BloqueCatalogoId;
+  bloquesIncluidos?: BloqueCatalogoId[];
+  temaId?: string | null;
+  leyPrincipal?: CodigoLeyCanonica;
+  leyesCanonicas?: CodigoLeyCanonica[];
 }
 
 export interface ConvocatoriaCorteC1 {
@@ -314,6 +330,11 @@ export interface FormatoExamenJSONOficial {
   importante?: boolean;
   usosRegistrados?: UsoModuloRegistrado[];
   modulosOrigen?: ModuloOrigenUnificado[];
+  bloque?: BloqueCatalogoId;
+  bloquesIncluidos?: BloqueCatalogoId[];
+  temaId?: string | null;
+  leyPrincipal?: CodigoLeyCanonica;
+  leyesCanonicas?: CodigoLeyCanonica[];
   preguntas: {
     id: number;
     enunciado: string;
@@ -343,6 +364,11 @@ export interface FormatoExamenJSONOficial {
     leyesRelacionadas?: string[];
     codigoInedita?: string;
     recursosArgumentacion?: RecursoArgumentacionPregunta[];
+    bloque?: BloqueCatalogoId;
+    temaId?: string | null;
+    ley?: CodigoLeyCanonica;
+    leyesSecundarias?: CodigoLeyCanonica[];
+    requiereContexto?: boolean;
   }[];
   preguntasReserva?: any[];
   // Registro completo de notas y resaltados para exportación

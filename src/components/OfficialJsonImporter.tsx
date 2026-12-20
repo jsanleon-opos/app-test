@@ -1,5 +1,22 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { ExamenCompleto, CategoriaExamen, ConvocatoriaAmbito, PreguntaExamen, TipoPrueba, UsoModuloRegistrado } from '../types';
+import {
+  BloqueCatalogoId,
+  CodigoLeyCanonica,
+  ExamenCompleto,
+  CategoriaExamen,
+  ConvocatoriaAmbito,
+  PreguntaExamen,
+  TipoPrueba,
+  UsoModuloRegistrado,
+} from '../types';
+import {
+  BLOQUES_CATALOGO_POR_ID,
+  BLOQUES_OFICIALES_CATALOGO,
+  CATALOGO_LEYES_MAESTRO,
+  TEMAS_CATALOGO_MAESTRO,
+} from '../constants/catalogoMaestroC1';
+import { CatalogacionDosNivelesModal } from './CatalogacionDosNivelesModal';
+import { GeneradorTestConfigurableModal } from './GeneradorTestConfigurableModal';
 import { EXAMENES_PRECARGADOS_OFICIALES, PLANTILLA_JSON_EJEMPLO } from '../constants/boeData';
 import {
   parsearTextoOArchivoJSON,
@@ -59,6 +76,7 @@ interface OfficialJsonImporterProps {
   onCambiarCategoriaExamen?: (examenId: string, nuevaCategoria: CategoriaExamen) => void;
   onCambiarAmbitoExamen?: (examenId: string, nuevoAmbito: ConvocatoriaAmbito) => void;
   onCambiarLeyesExamen?: (examenId: string, nuevasLeyes: string[]) => void;
+  onActualizarCatalogacionExamen?: (examenActualizado: ExamenCompleto) => void;
   onRenombrarExamen?: (examenId: string, tituloActual: string) => void;
   onToggleImportanteExamen?: (examenId: string) => void;
   onActualizarUsosModulo?: (examenId: string, nuevosUsos: UsoModuloRegistrado[]) => void;
@@ -163,6 +181,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   onCambiarCategoriaExamen,
   onCambiarAmbitoExamen,
   onCambiarLeyesExamen,
+  onActualizarCatalogacionExamen,
   onRenombrarExamen,
   onToggleImportanteExamen,
   onActualizarUsosModulo,
@@ -240,6 +259,12 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   // Filtros rápidos combinables encima de la tabla
   const [filtroFormatoExtension, setFiltroFormatoExtension] = useState<'todos' | 'modulos_5p' | 'especificos_10p' | 'transversales_20p'>('todos');
   const [filtroBloqueLeyRapido, setFiltroBloqueLeyRapido] = useState<'todas' | 'lpac_lrjsp' | 'lcsp' | 'trebep_rrhh' | 'lgp' | 'otras'>('todas');
+  // Filtros canónicos de 2 niveles (Catálogo Maestro C1: Bloque B1-B6/CAM, Ley canónica, Tema oficial)
+  const [filtroBloqueCanonico, setFiltroBloqueCanonico] = useState<'todos' | BloqueCatalogoId>('todos');
+  const [filtroLeyCanonica, setFiltroLeyCanonica] = useState<'todas' | CodigoLeyCanonica>('todas');
+  const [filtroTemaCanonico, setFiltroTemaCanonico] = useState<'todos' | string>('todos');
+  const [examenCatalogandoDosNiveles, setExamenCatalogandoDosNiveles] = useState<ExamenCompleto | null>(null);
+  const [mostrarGeneradorTest70, setMostrarGeneradorTest70] = useState(false);
   const [columnaOrden, setColumnaOrden] = useState<'fecha' | 'peor_nota' | 'titulo' | 'categoria' | 'ambito' | 'preguntas'>('fecha');
   const [direccionOrden, setDireccionOrden] = useState<'asc' | 'desc'>('desc');
   const [paginaActual, setPaginaActual] = useState(1);
@@ -1301,6 +1326,36 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
       lista = lista.filter((ex) => coincideBloqueLeyExamen(ex, filtroBloqueLeyRapido));
     }
 
+    // 5D-2. Filtros canónicos 2 niveles (Catálogo Maestro C1: Bloque, Ley canónica, Tema oficial)
+    if (filtroBloqueCanonico !== 'todos') {
+      lista = lista.filter(
+        (ex) =>
+          ex.bloque === filtroBloqueCanonico ||
+          (ex.bloquesIncluidos || []).includes(filtroBloqueCanonico) ||
+          (ex.preguntas || []).some((p) => p.bloque === filtroBloqueCanonico)
+      );
+    }
+    if (filtroLeyCanonica !== 'todas') {
+      lista = lista.filter(
+        (ex) =>
+          ex.leyPrincipal === filtroLeyCanonica ||
+          (ex.leyesCanonicas || []).includes(filtroLeyCanonica) ||
+          (ex.preguntas || []).some(
+            (p) =>
+              p.ley === filtroLeyCanonica ||
+              (p.leyesSecundarias || []).includes(filtroLeyCanonica)
+          )
+      );
+    }
+    if (filtroTemaCanonico !== 'todos') {
+      lista = lista.filter(
+        (ex) =>
+          ex.temaId === filtroTemaCanonico ||
+          (ex.temasVinculados || []).includes(filtroTemaCanonico) ||
+          (ex.preguntas || []).some((p) => p.temaId === filtroTemaCanonico)
+      );
+    }
+
     // 5E. Filtro de trazabilidad de uso de módulos (Todos / Sin usar / Usados / Reciclables >=14d)
     if (filtroUsoModulo === 'sin_usar') {
       lista = lista.filter(
@@ -1371,7 +1426,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     });
 
     return lista;
-  }, [todosLosExamenes, historialPruebas, modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, filtroFormatoExtension, filtroBloqueLeyRapido, filtroUsoModulo, columnaOrden, direccionOrden]);
+  }, [todosLosExamenes, historialPruebas, modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, filtroFormatoExtension, filtroBloqueLeyRapido, filtroBloqueCanonico, filtroLeyCanonica, filtroTemaCanonico, filtroUsoModulo, columnaOrden, direccionOrden]);
 
   const conteoUsoUnificar = useMemo(() => {
     const base =
@@ -1669,6 +1724,9 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     soloImportantes ||
     filtroFormatoExtension !== 'todos' ||
     filtroBloqueLeyRapido !== 'todas' ||
+    filtroBloqueCanonico !== 'todos' ||
+    filtroLeyCanonica !== 'todas' ||
+    filtroTemaCanonico !== 'todos' ||
     filtroUsoModulo !== 'todos';
 
   const resetearFiltros = () => {
@@ -1680,6 +1738,9 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     setSoloImportantes(false);
     setFiltroFormatoExtension('todos');
     setFiltroBloqueLeyRapido('todas');
+    setFiltroBloqueCanonico('todos');
+    setFiltroLeyCanonica('todas');
+    setFiltroTemaCanonico('todos');
     setFiltroUsoModulo('todos');
   };
 
@@ -1937,8 +1998,19 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
             </p>
           </div>
 
-          {/* Botón Unificar exámenes + Toggle Vista: Listado vs Tarjetas */}
+          {/* Botón Generador Test 70p + Unificar exámenes + Toggle Vista: Listado vs Tarjetas */}
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setMostrarGeneradorTest70(true)}
+              disabled={todosLosExamenes.length === 0}
+              className="py-1.5 px-3 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 border bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700 shadow-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              title="Generar test configurable de 70 preguntas (o cantidad a medida) con reparto exacto por Bloque, Ley o Tema"
+            >
+              <i className="fa-solid fa-sliders text-[11px]"></i>
+              <span>Generar Test 70p</span>
+            </button>
+
             <button
               type="button"
               onClick={toggleModoUnificar}
@@ -2285,6 +2357,69 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                     {opt.label}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* 1C-2. Filtros del Catálogo Maestro C1 (Bloques B1–B6/CAM, Ley canónica y Tema oficial) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/50 dark:border-slate-700/50">
+              <div className="inline-flex items-center gap-1 flex-wrap">
+                <span className="text-[9.5px] font-black uppercase text-slate-400 font-mono mr-0.5">Catálogo C1:</span>
+                <button
+                  type="button"
+                  onClick={() => setFiltroBloqueCanonico('todos')}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border transition-all cursor-pointer ${
+                    filtroBloqueCanonico === 'todos'
+                      ? 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-800 dark:border-slate-100'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                  }`}
+                >
+                  Todos
+                </button>
+                {BLOQUES_OFICIALES_CATALOGO.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() =>
+                      setFiltroBloqueCanonico((prev) => (prev === b.id ? 'todos' : b.id))
+                    }
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border transition-all cursor-pointer ${
+                      filtroBloqueCanonico === b.id
+                        ? `${b.activePillClass} shadow-2xs`
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                    }`}
+                    title={b.nombre}
+                  >
+                    {b.id}
+                  </button>
+                ))}
+
+                <select
+                  aria-label="Filtrar por código de ley canónica"
+                  value={filtroLeyCanonica}
+                  onChange={(e) => setFiltroLeyCanonica(e.target.value as any)}
+                  className="ml-1 py-0.5 px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-bold text-slate-700 dark:text-slate-200 max-w-[165px]"
+                >
+                  <option value="todas">Ley canónica: Todas</option>
+                  {CATALOGO_LEYES_MAESTRO.filter((l) => l.codigo !== 'OTRAS').map((l) => (
+                    <option key={l.codigo} value={l.codigo}>
+                      [{l.bloquePorDefecto}] {l.codigo} · {l.nombreCorto}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filtrar por tema oficial temaId"
+                  value={filtroTemaCanonico}
+                  onChange={(e) => setFiltroTemaCanonico(e.target.value)}
+                  className="py-0.5 px-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-bold text-slate-700 dark:text-slate-200 max-w-[175px]"
+                >
+                  <option value="todos">Tema (temaId): Todos</option>
+                  {TEMAS_CATALOGO_MAESTRO.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      [{t.bloque}] {t.id} · T{t.numero}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* 1D. Ordenación + 6. Contador de resultados y Limpiar filtros */}
@@ -3007,6 +3142,31 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                               })()}
                               <button
                                 type="button"
+                                onClick={() => setExamenCatalogandoDosNiveles(item)}
+                                className={`h-6 px-1.5 rounded-md border text-[9px] font-mono font-black flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                                  item.bloque && BLOQUES_CATALOGO_POR_ID[item.bloque]
+                                    ? BLOQUES_CATALOGO_POR_ID[item.bloque].badgeClass
+                                    : 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                                }`}
+                                title={`Editar catalogación en 2 niveles (Bloque / Tema / Ley por examen y pregunta). Actual: ${
+                                  item.bloque || 'B3'
+                                } · ${item.leyPrincipal || 'OTRAS'}${
+                                  item.bloquesIncluidos && item.bloquesIncluidos.length > 1
+                                    ? ` (${item.bloquesIncluidos.join('+')})`
+                                    : ''
+                                }`}
+                              >
+                                <span>
+                                  {item.bloquesIncluidos && item.bloquesIncluidos.length > 1
+                                    ? `${item.bloque || item.bloquesIncluidos[0]}+${item.bloquesIncluidos.length - 1}`
+                                    : item.bloque || 'B3'}
+                                </span>
+                                {item.leyPrincipal && item.leyPrincipal !== 'OTRAS' && (
+                                  <span className="opacity-80">·{item.leyPrincipal}</span>
+                                )}
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setExamenEditandoLeyes(item)}
                                 className="h-6 px-2 rounded-md text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[9px] font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                                 title="Catalogar como Test oficial, Supuesto oficial, leyes BOE o temas de informática"
@@ -3259,15 +3419,26 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                       <span className="line-clamp-1" title={obtenerLeyesNormalizadasDeExamen(ex).join(', ')}>
                         Catalogación: {obtenerLeyesNormalizadasDeExamen(ex).join(', ') || 'Temario oficial C1'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setExamenEditandoLeyes(ex)}
-                        className="text-[9.5px] text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 font-bold shrink-0 flex items-center gap-0.5 cursor-pointer"
-                        title="Catalogar como Test oficial, Supuesto oficial, leyes BOE o temas de informática"
-                      >
-                        <i className="fa-solid fa-tags text-[8.5px]"></i>
-                        <span>Catalogar</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setExamenCatalogandoDosNiveles(ex)}
+                          className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 cursor-pointer"
+                          title="Editar catalogación en 2 niveles (Bloque / Tema / Ley por examen y pregunta)"
+                        >
+                          {ex.bloque || 'B3'}
+                          {ex.leyPrincipal && ex.leyPrincipal !== 'OTRAS' ? `·${ex.leyPrincipal}` : ''}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExamenEditandoLeyes(ex)}
+                          className="text-[9.5px] text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 font-bold shrink-0 flex items-center gap-0.5 cursor-pointer"
+                          title="Catalogar como Test oficial, Supuesto oficial, leyes BOE o temas de informática"
+                        >
+                          <i className="fa-solid fa-tags text-[8.5px]"></i>
+                          <span>Catalogar</span>
+                        </button>
+                      </div>
                     </div>
 
                     {/* Indicador de Intentos en Historial */}
@@ -4081,6 +4252,47 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* MODAL DE CATALOGACIÓN EN DOS NIVELES (BLOQUE / TEMA / LEY POR EXAMEN Y PREGUNTA) */}
+      {examenCatalogandoDosNiveles && (
+        <CatalogacionDosNivelesModal
+          examen={examenCatalogandoDosNiveles}
+          onCerrar={() => setExamenCatalogandoDosNiveles(null)}
+          onGuardar={(examenActualizado) => {
+            if (onActualizarCatalogacionExamen) {
+              onActualizarCatalogacionExamen(examenActualizado);
+            } else {
+              onExamenCargado(examenActualizado);
+            }
+            setExamenCatalogandoDosNiveles(null);
+            setMensajeExito(
+              `Catalogación en 2 niveles guardada en "${examenActualizado.titulo}" (${
+                examenActualizado.bloque || 'B3'
+              } · ${examenActualizado.leyPrincipal || 'OTRAS'}).`
+            );
+          }}
+        />
+      )}
+
+      {/* MODAL GENERADOR CONFIGURABLE DE TESTS (70 PREGUNTAS O REPARTO EXACTO) */}
+      {mostrarGeneradorTest70 && (
+        <GeneradorTestConfigurableModal
+          bancoExamenes={todosLosExamenes}
+          onCerrar={() => setMostrarGeneradorTest70(false)}
+          onGuardarEnBanco={(nuevoTest) => {
+            onExamenCargado(nuevoTest);
+            setMensajeExito(
+              `Test configurable "${nuevoTest.titulo}" (${nuevoTest.preguntas.length} preguntas) guardado en el Banco.`
+            );
+          }}
+          onGuardarEIniciar={(nuevoTest) => {
+            onExamenCargado(nuevoTest);
+            if (onIniciarExamenInmediato) {
+              onIniciarExamenInmediato(nuevoTest);
+            }
+          }}
+        />
       )}
 
       {/* MODAL DE SELECCIÓN DE LEGISLACIÓN E INFORMÁTICA PARA UN EXAMEN DEL BANCO */}

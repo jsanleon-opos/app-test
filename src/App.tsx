@@ -84,6 +84,7 @@ import {
   leerArchivoTextoOGzip,
 } from './utils/backupCompression';
 import { EXAMENES_PRECARGADOS_OFICIALES } from './constants/boeData';
+import { migrarCatalogacionExamen } from './utils/catalogoMigrator';
 
 export default function App() {
   type TabApp =
@@ -1375,7 +1376,7 @@ export default function App() {
           },
         };
       });
-      return { ...exConLeyes, preguntas: preguntasActualizadas };
+      return migrarCatalogacionExamen({ ...exConLeyes, preguntas: preguntasActualizadas });
     };
 
     let enBanco = false;
@@ -1405,6 +1406,41 @@ export default function App() {
     }
 
     mostrarToast(`Catalogación actualizada (${nuevasLeyes.join(', ')})`, 'exito');
+  };
+
+  const handleActualizarCatalogacionExamen = (examenActualizado: ExamenCompleto) => {
+    const normalizado = migrarCatalogacionExamen(examenActualizado);
+
+    const updBanco = bancoExamenes.map((item) =>
+      item.id === normalizado.id ? { ...item, ...normalizado } : item
+    );
+    setBancoExamenes(updBanco);
+    guardarEnLocalStorageSeguro('c1_banco_examenes', updBanco);
+
+    let enHist = false;
+    const updHist = historialPruebas.map((item) => {
+      if (item.id === normalizado.id || item.testBaseId === normalizado.id) {
+        enHist = true;
+        return {
+          ...item,
+          bloque: normalizado.bloque,
+          bloquesIncluidos: normalizado.bloquesIncluidos,
+          leyPrincipal: normalizado.leyPrincipal,
+          leyesCanonicas: normalizado.leyesCanonicas,
+          temaId: normalizado.temaId,
+          tematicas: normalizado.tematicas,
+          leyesBOEAplicadas: normalizado.leyesBOEAplicadas,
+          temasVinculados: normalizado.temasVinculados,
+        };
+      }
+      return item;
+    });
+    if (enHist) {
+      setHistorialPruebas(updHist);
+      guardarEnLocalStorageSeguro('c1_historial_pruebas', updHist);
+    }
+
+    mostrarToast(`Catalogación (Bloque/Tema/Ley) guardada en "${normalizado.titulo}"`, 'exito');
   };
 
   const handleCambiarTemasExamen = (examenId: string, nuevosTemas: string[]) => {
@@ -2525,6 +2561,7 @@ export default function App() {
             onCambiarCategoriaExamen={handleCambiarCategoriaExamen}
             onCambiarAmbitoExamen={handleCambiarAmbitoExamen}
             onCambiarLeyesExamen={handleCambiarLeyesExamen}
+            onActualizarCatalogacionExamen={handleActualizarCatalogacionExamen}
             onRenombrarExamen={(id, tit) => solicitarRenombrarExamen(id, tit)}
             onToggleImportanteExamen={handleToggleImportanteExamen}
             onActualizarUsosModulo={handleActualizarUsosModulo}

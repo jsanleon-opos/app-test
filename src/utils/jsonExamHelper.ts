@@ -29,6 +29,7 @@ import {
   resolverNormaYLeyesDePregunta,
   resolverDatosBOEOficial,
 } from './tematicaClassifier';
+import { migrarCatalogacionExamen } from './catalogoMigrator';
 import {
   DOCUMENTOS_INICIALES_BIBLIOTECA,
   SUBTEMAS_PREDEFINIDOS_BIBLIOTECA,
@@ -943,6 +944,11 @@ export function validarYConvertirJSON(
       sustituidaPorReservaId: p.sustituidaPorReservaId,
       sustituyeAPreguntaId: p.sustituyeAPreguntaId,
       activaEnEvaluacion: p.activaEnEvaluacion,
+      bloque: p.bloque,
+      temaId: p.temaId !== undefined ? p.temaId : undefined,
+      ley: p.ley,
+      leyesSecundarias: Array.isArray(p.leyesSecundarias) ? p.leyesSecundarias : undefined,
+      requiereContexto: typeof p.requiereContexto === 'boolean' ? p.requiereContexto : undefined,
     };
   });
 
@@ -1058,7 +1064,7 @@ export function validarYConvertirJSON(
       ? leyesBOERaw
       : ['Legislación consolidada en www.boe.es'];
 
-  return {
+  return migrarCatalogacionExamen({
     id: obj.id || `JSON-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     testBaseId: typeof obj.testBaseId === 'string' && obj.testBaseId ? obj.testBaseId : undefined,
     intentoNumero: typeof obj.intentoNumero === 'number' ? obj.intentoNumero : undefined,
@@ -1087,7 +1093,12 @@ export function validarYConvertirJSON(
     modulosOrigen: Array.isArray(obj.modulosOrigen)
       ? normalizarModulosOrigenUnificado(obj.modulosOrigen)
       : undefined,
-  };
+    bloque: obj.bloque,
+    bloquesIncluidos: Array.isArray(obj.bloquesIncluidos) ? obj.bloquesIncluidos : undefined,
+    temaId: obj.temaId !== undefined ? obj.temaId : undefined,
+    leyPrincipal: obj.leyPrincipal,
+    leyesCanonicas: Array.isArray(obj.leyesCanonicas) ? obj.leyesCanonicas : undefined,
+  });
 }
 
 /**
@@ -1242,14 +1253,14 @@ export function asegurarSeparacionYNormativaReserva(examen: ExamenCompleto): Exa
     }
   }
 
-  return {
+  return migrarCatalogacionExamen({
     ...examen,
     categoria,
     leyesBOEAplicadas:
       leyesBOEAplicadasFinal.length > 0 ? leyesBOEAplicadasFinal : examen.leyesBOEAplicadas,
     preguntas: preguntasActualizadas,
     resultado: resultadoActualizado,
-  };
+  });
 }
 
 export interface OpcionesParseoExamen {
@@ -1597,7 +1608,7 @@ export function unificarExamenes(
       finPregunta,
     }));
 
-  return {
+  return migrarCatalogacionExamen({
     id: idUnico,
     titulo: tituloFinal,
     tipo,
@@ -1611,7 +1622,7 @@ export function unificarExamenes(
     leyesBOEAplicadas,
     preguntas: preguntasUnificadas,
     ...(modulosOrigen.length > 0 ? { modulosOrigen } : {}),
-  };
+  });
 }
 
 /**
@@ -4402,7 +4413,7 @@ function parsearPreguntasDesdeTextoPlano(
   const tipoFinal: TipoPrueba = esSupuesto ? 'supuesto' : 'unitario';
   const categoriaFinal: CategoriaExamen = deducirCategoriaExamen(tipoFinal, 'oficial_json');
 
-  return {
+  return migrarCatalogacionExamen({
     id: `TXT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     titulo,
     tipo: tipoFinal,
@@ -4415,7 +4426,7 @@ function parsearPreguntasDesdeTextoPlano(
     leyesBOEAplicadas: leyesAplicadas.size > 0 ? Array.from(leyesAplicadas) : ['Legislación consolidada en www.boe.es'],
     preguntas: preguntasActualizadas,
     anotaciones: [],
-  };
+  });
 }
 
 export interface AuditoriaExamenImportado {
@@ -4682,6 +4693,17 @@ export async function exportarExamenAJSON(
       Array.isArray(examen.modulosOrigen) && examen.modulosOrigen.length > 0
         ? examen.modulosOrigen
         : undefined,
+    bloque: examen.bloque,
+    bloquesIncluidos:
+      Array.isArray(examen.bloquesIncluidos) && examen.bloquesIncluidos.length > 0
+        ? examen.bloquesIncluidos
+        : undefined,
+    temaId: examen.temaId !== undefined ? examen.temaId : undefined,
+    leyPrincipal: examen.leyPrincipal,
+    leyesCanonicas:
+      Array.isArray(examen.leyesCanonicas) && examen.leyesCanonicas.length > 0
+        ? examen.leyesCanonicas
+        : undefined,
     preguntas: preguntasPreparadas.map((p) => {
       const recursos = obtenerRecursosArgumentacionDePregunta(p);
       return {
@@ -4703,6 +4725,14 @@ export async function exportarExamenAJSON(
         leyesRelacionadas: p.leyesRelacionadas,
         codigoInedita: p.codigoInedita,
         recursosArgumentacion: recursos.length > 0 ? recursos : undefined,
+        bloque: p.bloque,
+        temaId: p.temaId !== undefined ? p.temaId : undefined,
+        ley: p.ley,
+        leyesSecundarias:
+          Array.isArray(p.leyesSecundarias) && p.leyesSecundarias.length > 0
+            ? p.leyesSecundarias
+            : undefined,
+        requiereContexto: typeof p.requiereContexto === 'boolean' ? p.requiereContexto : undefined,
       };
     }),
     resaltadosYNotas: (examen.anotaciones || []).map((an) => ({
