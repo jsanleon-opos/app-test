@@ -417,6 +417,8 @@ export interface NormaLegislacionItem {
   resumenClave?: string;
   articulosImprescindibles?: string;
   palabrasClaveMatch?: string[];
+  bloqueCatalogo?: BloqueCatalogoId;
+  codigoCatalogo?: CodigoLeyCanonica;
   esPersonalizada?: boolean;
   fechaCreacion?: string;
 }
@@ -434,6 +436,8 @@ export interface TemaTemarioOficialItem {
   descripcionBreve?: string;
   leyesIds: string[];
   palabrasClaveMatch?: string[];
+  bloqueCatalogo?: BloqueCatalogoId;
+  esPersonalizado?: boolean;
 }
 
 export interface ProgresoTemaUsuario {

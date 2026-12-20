@@ -28,6 +28,7 @@ export const CLAVES_PRINCIPALES_IDB = [
   'c1_tests_descargados_pdf',
   'c1_active_exam_session',
   'c1_legislacion_personalizada',
+  'c1_temas_personalizados',
   'c1_progreso_temario_usuario',
   'c1_notas_normas_usuario',
 ] as const;

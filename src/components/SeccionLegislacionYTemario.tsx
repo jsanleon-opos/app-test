@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BloqueCatalogoId,
   ConvocatoriaAmbito,
   EstadoEstudioTema,
   ExamenCompleto,
@@ -18,6 +19,14 @@ import {
   TEMARIOS_OFICIALES_C1,
   TIPOS_NORMA_LEGISLACION,
 } from '../constants/legislacionYTemarioData';
+import {
+  BLOQUES_CATALOGO_POR_ID,
+  BLOQUES_OFICIALES_CATALOGO,
+  mapearBloqueLegislacionACatalogo,
+  mapearBloqueTemarioAId,
+  resolverCodigoCatalogoDeNorma,
+} from '../constants/catalogoMaestroC1';
+import { sincronizarCamposLegacyDesdeCatalogacion } from '../utils/catalogoMigrator';
 import { obtenerEstructuraParaLey } from '../constants/estructuraLeyesBOE';
 import { obtenerUrlBOEParaNorma } from '../utils/boeUrlHelper';
 
@@ -25,14 +34,18 @@ interface SeccionLegislacionYTemarioProps {
   bancoExamenes: ExamenCompleto[];
   historial: ExamenCompleto[];
   legislacionPersonalizada: NormaLegislacionItem[];
+  temasPersonalizados?: TemaTemarioOficialItem[];
   progresoTemario: Record<string, ProgresoTemaUsuario>;
   notasNormas: Record<string, NotasNormaUsuario>;
   onGuardarNormaPersonalizada: (norma: NormaLegislacionItem) => void;
   onEliminarNormaPersonalizada: (normaId: string) => void;
+  onGuardarTemaPersonalizado?: (tema: TemaTemarioOficialItem) => void;
+  onEliminarTemaPersonalizado?: (temaId: string) => void;
   onActualizarProgresoTema: (temaId: string, cambios: Partial<ProgresoTemaUsuario>) => void;
   onActualizarNotasNorma: (normaId: string, cambios: Partial<NotasNormaUsuario>) => void;
   onCambiarLeyesExamen: (examenId: string, nuevasLeyes: string[]) => void;
   onCambiarTemasExamen: (examenId: string, nuevosTemas: string[]) => void;
+  onActualizarCatalogacionExamen?: (examenActualizado: ExamenCompleto) => void;
   onIniciarExamen: (examen: ExamenCompleto) => void;
   onIrABancoExamenes?: () => void;
 }
@@ -158,14 +171,18 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
   bancoExamenes,
   historial,
   legislacionPersonalizada,
+  temasPersonalizados = [],
   progresoTemario,
   notasNormas,
   onGuardarNormaPersonalizada,
   onEliminarNormaPersonalizada,
+  onGuardarTemaPersonalizado,
+  onEliminarTemaPersonalizado,
   onActualizarProgresoTema,
   onActualizarNotasNorma,
   onCambiarLeyesExamen,
   onCambiarTemasExamen,
+  onActualizarCatalogacionExamen,
   onIniciarExamen,
   onIrABancoExamenes,
 }) => {
@@ -198,6 +215,8 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
   // Modales
   const [modalNormaAbierto, setModalNormaAbierto] = useState<boolean>(false);
   const [normaEditando, setNormaEditando] = useState<NormaLegislacionItem | null>(null);
+  const [modalTemaAbierto, setModalTemaAbierto] = useState<boolean>(false);
+  const [temaEditando, setTemaEditando] = useState<TemaTemarioOficialItem | null>(null);
   const [normaDetalleId, setNormaDetalleId] = useState<string | null>(null);
   const [modalVinculador, setModalVinculador] = useState<
     | { modo: 'norma'; norma: NormaLegislacionItem }
@@ -207,13 +226,15 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
   const [busquedaModalVincular, setBusquedaModalVincular] = useState<string>('');
   const [filtroModalVincular, setFiltroModalVincular] = useState<'todos' | 'vinculados' | 'no_vinculados'>('todos');
   const [confirmarEliminarNormaId, setConfirmarEliminarNormaId] = useState<string | null>(null);
+  const [confirmarEliminarTemaId, setConfirmarEliminarTemaId] = useState<string | null>(null);
 
-  // Formulario Añadir/Editar Legislación Adicional
+  // Formulario Añadir/Editar Legislación
   const [formSigla, setFormSigla] = useState('');
   const [formTitulo, setFormTitulo] = useState('');
   const [formTipo, setFormTipo] = useState<TipoNormaLegislacion>('Ley');
   const [formAmbito, setFormAmbito] = useState<ConvocatoriaAmbito>('AMBOS');
   const [formBloque, setFormBloque] = useState<string>(BLOQUES_TEMATICOS_LEGISLACION[2]);
+  const [formBloqueCatalogo, setFormBloqueCatalogo] = useState<BloqueCatalogoId>('B3');
   const [formCodigoOUrlBOE, setFormCodigoOUrlBOE] = useState('');
   const [formFechaNorma, setFormFechaNorma] = useState('');
   const [formArticulos, setFormArticulos] = useState('');
@@ -221,7 +242,29 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
   const [formPalabrasClave, setFormPalabrasClave] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Catálogo combinado: pre-cargadas + personalizadas del usuario
+  // Formulario Añadir/Editar Tema del Temario
+  const [formTemaOposicion, setFormTemaOposicion] = useState<'AGE' | 'CAM'>('AGE');
+  const [formTemaBloqueCatalogo, setFormTemaBloqueCatalogo] = useState<BloqueCatalogoId>('B3');
+  const [formTemaBloqueId, setFormTemaBloqueId] = useState<string>('age_b3');
+  const [formTemaBloqueNumero, setFormTemaBloqueNumero] = useState<string>('Bloque III');
+  const [formTemaBloqueNombre, setFormTemaBloqueNombre] = useState<string>('Derecho Administrativo General');
+  const [formTemaNumero, setFormTemaNumero] = useState<number>(1);
+  const [formTemaTitulo, setFormTemaTitulo] = useState<string>('');
+  const [formTemaDescripcion, setFormTemaDescripcion] = useState<string>('');
+  const [formTemaLeyesIds, setFormTemaLeyesIds] = useState<string[]>([]);
+  const [formTemaPalabrasClave, setFormTemaPalabrasClave] = useState<string>('');
+  const [formTemaError, setFormTemaError] = useState<string | null>(null);
+
+  const idsNormasOficiales = useMemo(
+    () => new Set(LEGISLACION_OFICIAL_C1_CATALOGO.map((n) => n.id)),
+    []
+  );
+  const idsTemasOficiales = useMemo(
+    () => new Set(TEMARIOS_OFICIALES_C1.map((t) => t.id)),
+    []
+  );
+
+  // Catálogo combinado: pre-cargadas + personalizadas/editadas del usuario
   const todasLasNormas = useMemo<NormaLegislacionItem[]>(() => {
     const mapa = new Map<string, NormaLegislacionItem>();
     for (const n of LEGISLACION_OFICIAL_C1_CATALOGO) {
@@ -232,6 +275,20 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
     }
     return Array.from(mapa.values());
   }, [legislacionPersonalizada]);
+
+  // Temario combinado: oficiales + editados/añadidos por el usuario
+  const todosLosTemas = useMemo<TemaTemarioOficialItem[]>(() => {
+    const mapa = new Map<string, TemaTemarioOficialItem>();
+    for (const t of TEMARIOS_OFICIALES_C1) {
+      mapa.set(t.id, t);
+    }
+    for (const custom of temasPersonalizados) {
+      if (custom && custom.id) {
+        mapa.set(custom.id, { ...custom, esPersonalizado: true });
+      }
+    }
+    return Array.from(mapa.values());
+  }, [temasPersonalizados]);
 
   const mapaNormasPorId = useMemo(() => {
     const m = new Map<string, NormaLegislacionItem>();
@@ -269,7 +326,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
   // Mapa de exámenes vinculados por Tema (distinguiendo explícitos vs automáticos)
   const examenesPorTema = useMemo(() => {
     const mapa = new Map<string, { examen: ExamenCompleto; esExplicito: boolean }[]>();
-    for (const tema of TEMARIOS_OFICIALES_C1) {
+    for (const tema of todosLosTemas) {
       const lista: { examen: ExamenCompleto; esExplicito: boolean }[] = [];
       for (const ex of bancoExamenes) {
         const res = examenCoincideConTema(ex, tema, todasLasNormas);
@@ -280,7 +337,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
       mapa.set(tema.id, lista);
     }
     return mapa;
-  }, [bancoExamenes, todasLasNormas]);
+  }, [bancoExamenes, todasLasNormas, todosLosTemas]);
 
   // KPIs globales de la cabecera
   const kpis = useMemo(() => {
@@ -288,8 +345,8 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
       (n) => (examenesPorNorma.get(n.id)?.length || 0) > 0
     ).length;
 
-    const temasAGE = TEMARIOS_OFICIALES_C1.filter((t) => t.oposicion === 'AGE');
-    const temasCAM = TEMARIOS_OFICIALES_C1.filter((t) => t.oposicion === 'CAM');
+    const temasAGE = todosLosTemas.filter((t) => t.oposicion === 'AGE');
+    const temasCAM = todosLosTemas.filter((t) => t.oposicion === 'CAM');
 
     const contarEstados = (lista: TemaTemarioOficialItem[]) => {
       let dominados = 0;
@@ -383,7 +440,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
   // Agrupación de Temarios por Bloque según oposición seleccionada
   const bloquesTemarioFiltrados = useMemo(() => {
     const q = normalizarBusqueda(busquedaTema);
-    const temasOpo = TEMARIOS_OFICIALES_C1.filter((t) => t.oposicion === oposicionTemario);
+    const temasOpo = todosLosTemas.filter((t) => t.oposicion === oposicionTemario);
     const grupos = new Map<
       string,
       {
@@ -449,6 +506,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
 
     return Array.from(grupos.values()).filter((g) => g.temasVisibles.length > 0);
   }, [
+    todosLosTemas,
     oposicionTemario,
     busquedaTema,
     filtroEstadoTema,
@@ -524,9 +582,9 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
 
     if (subTab === 'temario') {
       const tema =
-        TEMARIOS_OFICIALES_C1.find((t) => t.id === temaFocoId && t.oposicion === oposicionTemario) ||
+        todosLosTemas.find((t) => t.id === temaFocoId && t.oposicion === oposicionTemario) ||
         bloquesTemarioFiltrados[0]?.temasVisibles[0] ||
-        TEMARIOS_OFICIALES_C1.find((t) => t.oposicion === oposicionTemario);
+        todosLosTemas.find((t) => t.oposicion === oposicionTemario);
 
       if (!tema) return null;
 
@@ -561,6 +619,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
     };
   }, [
     subTab,
+    todosLosTemas,
     temaFocoId,
     oposicionTemario,
     bloquesTemarioFiltrados,
@@ -580,6 +639,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
     setFormTipo('Ley');
     setFormAmbito('AMBOS');
     setFormBloque(BLOQUES_TEMATICOS_LEGISLACION[2]);
+    setFormBloqueCatalogo('B3');
     setFormCodigoOUrlBOE('');
     setFormFechaNorma('');
     setFormArticulos('');
@@ -596,6 +656,9 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
     setFormTipo(norma.tipoNorma);
     setFormAmbito(norma.ambito);
     setFormBloque(norma.bloqueTematico);
+    setFormBloqueCatalogo(
+      mapearBloqueLegislacionACatalogo(norma.bloqueTematico, norma.ambito, norma.bloqueCatalogo)
+    );
     setFormCodigoOUrlBOE(norma.codigoBOE || norma.urlBOE || '');
     setFormFechaNorma(norma.fechaNorma || '');
     setFormArticulos(norma.articulosImprescindibles || '');
@@ -603,6 +666,110 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
     setFormPalabrasClave((norma.palabrasClaveMatch || []).join(', '));
     setFormError(null);
     setModalNormaAbierto(true);
+  };
+
+  // Bloques disponibles por oposición para el formulario de temas
+  const bloquesTemarioDisponibles = useMemo(() => {
+    const mapa = new Map<
+      string,
+      { bloqueId: string; bloqueNumero: string; bloqueNombre: string; bloqueCatalogo: BloqueCatalogoId }
+    >();
+    todosLosTemas
+      .filter((t) => t.oposicion === formTemaOposicion)
+      .forEach((t) => {
+        if (!mapa.has(t.bloqueId)) {
+          mapa.set(t.bloqueId, {
+            bloqueId: t.bloqueId,
+            bloqueNumero: t.bloqueNumero,
+            bloqueNombre: t.bloqueNombre,
+            bloqueCatalogo: mapearBloqueTemarioAId(t.oposicion, t.bloqueId, t.bloqueCatalogo),
+          });
+        }
+      });
+    return Array.from(mapa.values());
+  }, [todosLosTemas, formTemaOposicion]);
+
+  const abrirModalNuevoTema = () => {
+    const opo = oposicionTemario;
+    const temasOpo = todosLosTemas.filter((t) => t.oposicion === opo);
+    const primerBloque = temasOpo[0];
+    const maxNum = temasOpo.reduce((max, t) => Math.max(max, t.numeroTema || 0), 0);
+
+    setTemaEditando(null);
+    setFormTemaOposicion(opo);
+    setFormTemaBloqueId(primerBloque?.bloqueId || (opo === 'CAM' ? 'cam_b1' : 'age_b3'));
+    setFormTemaBloqueNumero(primerBloque?.bloqueNumero || 'Bloque I');
+    setFormTemaBloqueNombre(primerBloque?.bloqueNombre || 'General');
+    setFormTemaBloqueCatalogo(
+      primerBloque
+        ? mapearBloqueTemarioAId(opo, primerBloque.bloqueId, primerBloque.bloqueCatalogo)
+        : opo === 'CAM'
+        ? 'CAM'
+        : 'B3'
+    );
+    setFormTemaNumero(maxNum + 1);
+    setFormTemaTitulo('');
+    setFormTemaDescripcion('');
+    setFormTemaLeyesIds([]);
+    setFormTemaPalabrasClave('');
+    setFormTemaError(null);
+    setModalTemaAbierto(true);
+  };
+
+  const abrirModalEditarTema = (tema: TemaTemarioOficialItem) => {
+    setTemaEditando(tema);
+    setFormTemaOposicion(tema.oposicion);
+    setFormTemaBloqueId(tema.bloqueId);
+    setFormTemaBloqueNumero(tema.bloqueNumero);
+    setFormTemaBloqueNombre(tema.bloqueNombre);
+    setFormTemaBloqueCatalogo(
+      mapearBloqueTemarioAId(tema.oposicion, tema.bloqueId, tema.bloqueCatalogo)
+    );
+    setFormTemaNumero(tema.numeroTema);
+    setFormTemaTitulo(tema.titulo);
+    setFormTemaDescripcion(tema.descripcionBreve || '');
+    setFormTemaLeyesIds(tema.leyesIds || []);
+    setFormTemaPalabrasClave((tema.palabrasClaveMatch || []).join(', '));
+    setFormTemaError(null);
+    setModalTemaAbierto(true);
+  };
+
+  const handleSubmitTema = (e: React.FormEvent) => {
+    e.preventDefault();
+    const tituloLimpio = formTemaTitulo.trim();
+    if (!tituloLimpio) {
+      setFormTemaError('Indica el título del tema.');
+      return;
+    }
+    const palabras = formTemaPalabrasClave
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const nuevoTema: TemaTemarioOficialItem = {
+      id:
+        temaEditando?.id ||
+        `${formTemaOposicion.toLowerCase()}_${formTemaBloqueCatalogo.toLowerCase()}_t${formTemaNumero}_${Date.now().toString(36).slice(-4)}`,
+      oposicion: formTemaOposicion,
+      bloqueId: formTemaBloqueId,
+      bloqueNumero: formTemaBloqueNumero.trim() || `Bloque ${formTemaBloqueCatalogo}`,
+      bloqueNombre:
+        formTemaBloqueNombre.trim() ||
+        BLOQUES_CATALOGO_POR_ID[formTemaBloqueCatalogo]?.nombre ||
+        'Temario C1',
+      bloqueCatalogo: formTemaBloqueCatalogo,
+      numeroTema: Math.max(1, Number(formTemaNumero) || 1),
+      titulo: tituloLimpio,
+      descripcionBreve: formTemaDescripcion.trim() || undefined,
+      leyesIds: formTemaLeyesIds,
+      palabrasClaveMatch: palabras.length > 0 ? palabras : [tituloLimpio.toLowerCase()],
+      esPersonalizado: true,
+    };
+
+    onGuardarTemaPersonalizado?.(nuevoTema);
+    setTemaFocoId(nuevoTema.id);
+    setModalTemaAbierto(false);
+    setTemaEditando(null);
   };
 
   const urlPreviewBOE = useMemo(() => {
@@ -626,13 +793,15 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const nuevaNorma: NormaLegislacionItem = {
+    const borradorNorma: NormaLegislacionItem = {
       id: normaEditando ? normaEditando.id : `custom-norma-${Date.now()}`,
       sigla: siglaLimpia,
       titulo: tituloLimpio,
       tipoNorma: formTipo,
       ambito: formAmbito,
       bloqueTematico: formBloque,
+      bloqueCatalogo: formBloqueCatalogo,
+      codigoCatalogo: normaEditando?.codigoCatalogo,
       codigoBOE,
       urlBOE,
       fechaNorma: formFechaNorma.trim() || undefined,
@@ -644,21 +813,79 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
       fechaCreacion: normaEditando?.fechaCreacion || new Date().toISOString(),
     };
 
+    const nuevaNorma: NormaLegislacionItem = {
+      ...borradorNorma,
+      codigoCatalogo: resolverCodigoCatalogoDeNorma(borradorNorma),
+    };
+
     onGuardarNormaPersonalizada(nuevaNorma);
     setNormaFocoId(nuevaNorma.id);
     setModalNormaAbierto(false);
     setNormaEditando(null);
   };
 
-  // Toggle vínculo de un examen con una norma o tema
+  // Toggle vínculo de un examen con una norma (actualiza catalogación Bloque/Tema/Ley + legacy BOE)
   const handleToggleVinculoNorma = (examen: ExamenCompleto, norma: NormaLegislacionItem) => {
+    const codigoNorma = resolverCodigoCatalogoDeNorma(norma);
+    const bloqueNorma = mapearBloqueLegislacionACatalogo(
+      norma.bloqueTematico,
+      norma.ambito,
+      norma.bloqueCatalogo
+    );
     const actuales = examen.leyesBOEAplicadas || [];
-    const yaPresente = actuales.some(
+    const leyesCanonActuales = examen.leyesCanonicas || (examen.leyPrincipal ? [examen.leyPrincipal] : []);
+
+    const yaPresenteEnCatalogo =
+      examen.leyPrincipal === codigoNorma || leyesCanonActuales.includes(codigoNorma);
+    const yaPresenteEnBOE = actuales.some(
       (l) =>
         normalizarBusqueda(l) === normalizarBusqueda(norma.sigla) ||
         normalizarBusqueda(l) === normalizarBusqueda(norma.titulo) ||
         (norma.codigoBOE && l.toUpperCase().includes(norma.codigoBOE.toUpperCase()))
     );
+    const yaPresente = yaPresenteEnCatalogo || yaPresenteEnBOE;
+
+    if (onActualizarCatalogacionExamen) {
+      if (yaPresente) {
+        const nuevasCanon = leyesCanonActuales.filter((c) => c !== codigoNorma);
+        const nuevasBOE = actuales.filter(
+          (l) =>
+            normalizarBusqueda(l) !== normalizarBusqueda(norma.sigla) &&
+            normalizarBusqueda(l) !== normalizarBusqueda(norma.titulo) &&
+            !(norma.codigoBOE && l.toUpperCase().includes(norma.codigoBOE.toUpperCase()))
+        );
+        const nuevaLeyPrincipal =
+          examen.leyPrincipal === codigoNorma ? nuevasCanon[0] || 'OTRAS' : examen.leyPrincipal;
+        const actualizado = sincronizarCamposLegacyDesdeCatalogacion(
+          {
+            ...examen,
+            leyPrincipal: nuevaLeyPrincipal,
+            leyesCanonicas: nuevasCanon.length > 0 ? nuevasCanon : undefined,
+            leyesBOEAplicadas: nuevasBOE,
+          },
+          { actualizarEtiquetasBOE: false }
+        );
+        onActualizarCatalogacionExamen(actualizado);
+      } else {
+        const nuevasCanon = Array.from(new Set([...leyesCanonActuales, codigoNorma]));
+        const nuevasBOE = actuales.includes(norma.sigla) ? actuales : [...actuales, norma.sigla];
+        const actualizado = sincronizarCamposLegacyDesdeCatalogacion(
+          {
+            ...examen,
+            bloque: !examen.bloque || examen.leyPrincipal === 'OTRAS' ? bloqueNorma : examen.bloque,
+            leyPrincipal:
+              !examen.leyPrincipal || examen.leyPrincipal === 'OTRAS'
+                ? codigoNorma
+                : examen.leyPrincipal,
+            leyesCanonicas: nuevasCanon,
+            leyesBOEAplicadas: nuevasBOE,
+          },
+          { actualizarEtiquetasBOE: false }
+        );
+        onActualizarCatalogacionExamen(actualizado);
+      }
+      return;
+    }
 
     if (yaPresente) {
       const filtradas = actuales.filter(
@@ -673,9 +900,41 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
     }
   };
 
+  // Toggle vínculo de un examen con un tema (actualiza temaId + bloque + temasVinculados)
   const handleToggleVinculoTema = (examen: ExamenCompleto, tema: TemaTemarioOficialItem) => {
     const actuales = examen.temasVinculados || [];
-    if (actuales.includes(tema.id)) {
+    const yaVinculado = examen.temaId === tema.id || actuales.includes(tema.id);
+    const bloqueTema = mapearBloqueTemarioAId(tema.oposicion, tema.bloqueId, tema.bloqueCatalogo);
+
+    if (onActualizarCatalogacionExamen) {
+      if (yaVinculado) {
+        const nuevosTemas = actuales.filter((id) => id !== tema.id);
+        const actualizado = sincronizarCamposLegacyDesdeCatalogacion(
+          {
+            ...examen,
+            temaId: examen.temaId === tema.id ? nuevosTemas[0] || null : examen.temaId,
+            temasVinculados: nuevosTemas,
+          },
+          { actualizarEtiquetasBOE: false }
+        );
+        onActualizarCatalogacionExamen(actualizado);
+      } else {
+        const nuevosTemas = Array.from(new Set([...actuales, tema.id]));
+        const actualizado = sincronizarCamposLegacyDesdeCatalogacion(
+          {
+            ...examen,
+            bloque: examen.bloque || bloqueTema,
+            temaId: tema.id,
+            temasVinculados: nuevosTemas,
+          },
+          { actualizarEtiquetasBOE: false }
+        );
+        onActualizarCatalogacionExamen(actualizado);
+      }
+      return;
+    }
+
+    if (yaVinculado) {
       onCambiarTemasExamen(
         examen.id,
         actuales.filter((id) => id !== tema.id)
@@ -712,13 +971,17 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
         let esAutomatico = false;
         if (modalVinculador.modo === 'norma') {
           const norma = modalVinculador.norma;
+          const codigoNorma = resolverCodigoCatalogoDeNorma(norma);
           const actuales = ex.leyesBOEAplicadas || [];
-          esExplicito = actuales.some(
-            (l) =>
-              normalizarBusqueda(l) === normalizarBusqueda(norma.sigla) ||
-              normalizarBusqueda(l) === normalizarBusqueda(norma.titulo) ||
-              (norma.codigoBOE && l.toUpperCase().includes(norma.codigoBOE.toUpperCase()))
-          );
+          esExplicito =
+            ex.leyPrincipal === codigoNorma ||
+            (ex.leyesCanonicas || []).includes(codigoNorma) ||
+            actuales.some(
+              (l) =>
+                normalizarBusqueda(l) === normalizarBusqueda(norma.sigla) ||
+                normalizarBusqueda(l) === normalizarBusqueda(norma.titulo) ||
+                (norma.codigoBOE && l.toUpperCase().includes(norma.codigoBOE.toUpperCase()))
+            );
           esAutomatico = !esExplicito && examenCoincideConNorma(ex, norma);
         } else {
           const res = examenCoincideConTema(ex, modalVinculador.tema, todasLasNormas);
@@ -732,7 +995,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
         if (filtroModalVincular === 'no_vinculados' && item.vinculado) return false;
         if (q) {
           const haystack = normalizarBusqueda(
-            `${item.examen.titulo} ${item.examen.ambito} ${(item.examen.leyesBOEAplicadas || []).join(' ')}`
+            `${item.examen.titulo} ${item.examen.ambito} ${item.examen.bloque || ''} ${item.examen.leyPrincipal || ''} ${item.examen.temaId || ''} ${(item.examen.leyesBOEAplicadas || []).join(' ')}`
           );
           if (!haystack.includes(q)) return false;
         }
@@ -790,7 +1053,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                 <i className="fa-solid fa-list-check text-emerald-600 dark:text-emerald-400"></i>
                 <span>Temarios AGE y CAM</span>
                 <span className="tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                  {TEMARIOS_OFICIALES_C1.length}
+                  {todosLosTemas.length}
                 </span>
               </button>
             </div>
@@ -809,14 +1072,25 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
               <span className="hidden sm:inline">Referencia BOE</span>
             </button>
 
-            <button
-              type="button"
-              onClick={abrirModalNuevaNorma}
-              className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-all flex items-center gap-2 shadow-xs"
-            >
-              <i className="fa-solid fa-plus"></i>
-              <span>Añadir Legislación</span>
-            </button>
+            {subTab === 'temario' && onGuardarTemaPersonalizado ? (
+              <button
+                type="button"
+                onClick={abrirModalNuevoTema}
+                className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-all flex items-center gap-2 shadow-xs"
+              >
+                <i className="fa-solid fa-plus"></i>
+                <span>Añadir Tema</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={abrirModalNuevaNorma}
+                className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-all flex items-center gap-2 shadow-xs"
+              >
+                <i className="fa-solid fa-plus"></i>
+                <span>Añadir Legislación</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1221,12 +1495,28 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                         }`}
                       >
                         <div>
-                          {/* Fila superior: Sigla + Ámbito + Estrella */}
+                          {/* Fila superior: Sigla + Bloque C1 + Ámbito + Estrella */}
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-sm font-black text-slate-900 dark:text-white tracking-tight">
                                 {norma.sigla}
                               </span>
+                              {(() => {
+                                const bId = mapearBloqueLegislacionACatalogo(
+                                  norma.bloqueTematico,
+                                  norma.ambito,
+                                  norma.bloqueCatalogo
+                                );
+                                const bDef = BLOQUES_CATALOGO_POR_ID[bId];
+                                return (
+                                  <span
+                                    className={`text-[10px] font-mono font-black px-1.5 py-0.5 rounded-md border ${bDef?.badgeClass || ''}`}
+                                    title={`Vinculada en Catalogación C1: ${bDef?.nombre || bId}`}
+                                  >
+                                    {bId}
+                                  </span>
+                                );
+                              })()}
                               <span
                                 className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${ambitoInfo.cls}`}
                               >
@@ -1234,7 +1524,7 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                               </span>
                               {norma.esPersonalizada && (
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800">
-                                  Personalizada
+                                  {idsNormasOficiales.has(norma.id) ? 'Editada' : 'Personalizada'}
                                 </span>
                               )}
                             </div>
@@ -1386,31 +1676,40 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                               <span>Vincular</span>
                             </button>
 
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                abrirModalEditarNorma(norma);
+                              }}
+                              className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center text-[11px]"
+                              title="Editar norma (se sincroniza con la catalogación Bloque/Tema/Ley)"
+                            >
+                              <i className="fa-solid fa-pen"></i>
+                            </button>
+
                             {norma.esPersonalizada && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    abrirModalEditarNorma(norma);
-                                  }}
-                                  className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center text-[11px]"
-                                  title="Editar norma personalizada"
-                                >
-                                  <i className="fa-solid fa-pen"></i>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setConfirmarEliminarNormaId(norma.id);
-                                  }}
-                                  className="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 flex items-center justify-center text-[11px]"
-                                  title="Eliminar norma personalizada"
-                                >
-                                  <i className="fa-solid fa-trash-can"></i>
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmarEliminarNormaId(norma.id);
+                                }}
+                                className="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 flex items-center justify-center text-[11px]"
+                                title={
+                                  idsNormasOficiales.has(norma.id)
+                                    ? 'Restablecer datos oficiales de esta norma'
+                                    : 'Eliminar norma personalizada'
+                                }
+                              >
+                                <i
+                                  className={`fa-solid ${
+                                    idsNormasOficiales.has(norma.id)
+                                      ? 'fa-rotate-left'
+                                      : 'fa-trash-can'
+                                  }`}
+                                ></i>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -1541,19 +1840,17 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                                   >
                                     Vincular
                                   </button>
-                                  {norma.esPersonalizada && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        abrirModalEditarNorma(norma);
-                                      }}
-                                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                      title="Editar"
-                                    >
-                                      <i className="fa-solid fa-pen"></i>
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      abrirModalEditarNorma(norma);
+                                    }}
+                                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    title="Editar norma (sincronizado con catalogación)"
+                                  >
+                                    <i className="fa-solid fa-pen"></i>
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -2019,6 +2316,45 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                                           <i className="fa-solid fa-section text-[10px]"></i>
                                           <span>Arts. BOE</span>
                                         </button>
+
+                                        {onGuardarTemaPersonalizado && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              abrirModalEditarTema(tema);
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1.5"
+                                            title="Editar tema (se sincroniza en tiempo real con la catalogación)"
+                                          >
+                                            <i className="fa-solid fa-pen text-[10px]"></i>
+                                            <span>Editar</span>
+                                          </button>
+                                        )}
+
+                                        {tema.esPersonalizado && onEliminarTemaPersonalizado && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setConfirmarEliminarTemaId(tema.id);
+                                            }}
+                                            className="px-2 py-1 rounded-lg text-[11px] font-bold bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 transition-colors"
+                                            title={
+                                              idsTemasOficiales.has(tema.id)
+                                                ? 'Restablecer tema oficial'
+                                                : 'Eliminar tema personalizado'
+                                            }
+                                          >
+                                            <i
+                                              className={`fa-solid ${
+                                                idsTemasOficiales.has(tema.id)
+                                                  ? 'fa-rotate-left'
+                                                  : 'fa-trash-can'
+                                              } text-[10px]`}
+                                            ></i>
+                                          </button>
+                                        )}
                                       </div>
 
                                       {/* Panel expandible: Tests vinculados + Notas personales del tema */}
@@ -2429,21 +2765,46 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Bloque temático
-                </label>
-                <select
-                  value={formBloque}
-                  onChange={(e) => setFormBloque(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
-                >
-                  {BLOQUES_TEMATICOS_LEGISLACION.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Bloque temático (Legislación)
+                  </label>
+                  <select
+                    value={formBloque}
+                    onChange={(e) => {
+                      const nuevoBloque = e.target.value;
+                      setFormBloque(nuevoBloque);
+                      setFormBloqueCatalogo(
+                        mapearBloqueLegislacionACatalogo(nuevoBloque, formAmbito)
+                      );
+                    }}
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  >
+                    {BLOQUES_TEMATICOS_LEGISLACION.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-1">
+                    Bloque en Catalogación C1 (B1–B6 / CAM)
+                  </label>
+                  <select
+                    value={formBloqueCatalogo}
+                    onChange={(e) => setFormBloqueCatalogo(e.target.value as BloqueCatalogoId)}
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-slate-900 dark:text-white font-bold"
+                  >
+                    {BLOQUES_OFICIALES_CATALOGO.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.nombreCorto}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {/* Código BOE o URL directa con vista previa en vivo */}
@@ -2920,7 +3281,274 @@ export const SeccionLegislacionYTemario: React.FC<SeccionLegislacionYTemarioProp
                 }}
                 className="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
               >
-                Eliminar
+                {idsNormasOficiales.has(confirmarEliminarNormaId) ? 'Restablecer' : 'Eliminar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================== */}
+      {/* MODAL 5: AÑADIR / EDITAR TEMA DEL TEMARIO (SINCRONIZADO C1)        */}
+      {/* ================================================================== */}
+      {modalTemaAbierto && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
+                  <i className="fa-solid fa-list-check text-sm"></i>
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    {temaEditando ? 'Editar Tema del Temario' : 'Añadir Nuevo Tema al Temario'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Cualquier cambio se refleja inmediatamente en la catalogación de tests y el generador.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalTemaAbierto(false)}
+                className="w-8 h-8 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"
+              >
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitTema} className="p-5 space-y-4">
+              {formTemaError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {formTemaError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Oposición
+                  </label>
+                  <select
+                    value={formTemaOposicion}
+                    onChange={(e) => {
+                      const nuevaOpo = e.target.value as 'AGE' | 'CAM';
+                      setFormTemaOposicion(nuevaOpo);
+                      const primero = todosLosTemas.find((t) => t.oposicion === nuevaOpo);
+                      if (primero) {
+                        setFormTemaBloqueId(primero.bloqueId);
+                        setFormTemaBloqueNumero(primero.bloqueNumero);
+                        setFormTemaBloqueNombre(primero.bloqueNombre);
+                        setFormTemaBloqueCatalogo(
+                          mapearBloqueTemarioAId(nuevaOpo, primero.bloqueId, primero.bloqueCatalogo)
+                        );
+                      } else if (nuevaOpo === 'CAM') {
+                        setFormTemaBloqueCatalogo('CAM');
+                      }
+                    }}
+                    disabled={Boolean(temaEditando)}
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white disabled:opacity-60"
+                  >
+                    <option value="AGE">C1 AGE</option>
+                    <option value="CAM">C1 CAM</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Bloque del Temario
+                  </label>
+                  <select
+                    value={formTemaBloqueId}
+                    onChange={(e) => {
+                      const elegido = bloquesTemarioDisponibles.find(
+                        (b) => b.bloqueId === e.target.value
+                      );
+                      setFormTemaBloqueId(e.target.value);
+                      if (elegido) {
+                        setFormTemaBloqueNumero(elegido.bloqueNumero);
+                        setFormTemaBloqueNombre(elegido.bloqueNombre);
+                        setFormTemaBloqueCatalogo(elegido.bloqueCatalogo);
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  >
+                    {bloquesTemarioDisponibles.map((b) => (
+                      <option key={b.bloqueId} value={b.bloqueId}>
+                        {b.bloqueNumero} · {b.bloqueNombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-1">
+                    Bloque Catalogación C1
+                  </label>
+                  <select
+                    value={formTemaBloqueCatalogo}
+                    onChange={(e) =>
+                      setFormTemaBloqueCatalogo(e.target.value as BloqueCatalogoId)
+                    }
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-slate-900 dark:text-white font-bold"
+                  >
+                    {BLOQUES_OFICIALES_CATALOGO.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.nombreCorto}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Nº Tema
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={formTemaNumero}
+                    onChange={(e) => setFormTemaNumero(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-mono font-bold"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Título oficial del tema *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formTemaTitulo}
+                    onChange={(e) => setFormTemaTitulo(e.target.value)}
+                    placeholder="Ej. El procedimiento administrativo común y sus fases"
+                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Descripción breve
+                </label>
+                <textarea
+                  rows={2}
+                  value={formTemaDescripcion}
+                  onChange={(e) => setFormTemaDescripcion(e.target.value)}
+                  placeholder="Resumen de epígrafes clave del tema..."
+                  className="w-full px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Palabras clave para Auto-detectar en tests (separadas por coma)
+                </label>
+                <input
+                  type="text"
+                  value={formTemaPalabrasClave}
+                  onChange={(e) => setFormTemaPalabrasClave(e.target.value)}
+                  placeholder="Ej. silencio administrativo, recurso de alzada, caducidad"
+                  className="w-full px-3 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Leyes vinculadas a este tema ({formTemaLeyesIds.length} seleccionadas)
+                </label>
+                <div className="max-h-40 overflow-y-auto p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {todasLasNormas.map((n) => {
+                    const checked = formTemaLeyesIds.includes(n.id);
+                    return (
+                      <label
+                        key={n.id}
+                        className={`flex items-center gap-2 px-2 py-1 rounded-lg text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-indigo-100/80 dark:bg-indigo-900/50 text-indigo-900 dark:text-indigo-100 font-bold'
+                            : 'hover:bg-slate-100 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setFormTemaLeyesIds((prev) =>
+                              prev.includes(n.id)
+                                ? prev.filter((id) => id !== n.id)
+                                : [...prev, n.id]
+                            )
+                          }
+                          className="rounded accent-indigo-600"
+                        />
+                        <span className="truncate">{n.sigla}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setModalTemaAbierto(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                >
+                  {temaEditando ? 'Guardar cambios del tema' : 'Guardar tema'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================== */}
+      {/* MODAL 6: CONFIRMAR ELIMINACIÓN / RESTABLECIMIENTO DE TEMA          */}
+      {/* ================================================================== */}
+      {confirmarEliminarTemaId && onEliminarTemaPersonalizado && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 w-full max-w-sm p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <i className="fa-solid fa-trash-can"></i>
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  {idsTemasOficiales.has(confirmarEliminarTemaId)
+                    ? '¿Restablecer tema oficial?'
+                    : '¿Eliminar tema personalizado?'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Los exámenes del banco permanecerán intactos.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmarEliminarTemaId(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onEliminarTemaPersonalizado(confirmarEliminarTemaId);
+                  setConfirmarEliminarTemaId(null);
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
+              >
+                {idsTemasOficiales.has(confirmarEliminarTemaId) ? 'Restablecer' : 'Eliminar'}
               </button>
             </div>
           </div>

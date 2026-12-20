@@ -3,16 +3,19 @@ import {
   BloqueCatalogoId,
   CodigoLeyCanonica,
   ExamenCompleto,
+  NormaLegislacionItem,
   PreguntaExamen,
+  TemaTemarioOficialItem,
 } from '../types';
 import {
   BLOQUES_CATALOGO_POR_ID,
   BLOQUES_OFICIALES_CATALOGO,
-  CATALOGO_LEYES_MAESTRO,
-  LEYES_CATALOGO_POR_CODIGO,
-  TEMAS_CATALOGO_MAESTRO,
+  obtenerCatalogoLeyesActivo,
   obtenerLeyesDeBloque,
+  obtenerMapaLeyesActivo,
+  obtenerTemasCatalogoActivo,
   obtenerTemasDeBloque,
+  sincronizarCatalogoDesdeLegislacionYTemario,
 } from '../constants/catalogoMaestroC1';
 import {
   migrarCatalogacionExamen,
@@ -21,16 +24,43 @@ import {
 
 interface CatalogacionDosNivelesModalProps {
   examen: ExamenCompleto;
+  legislacionPersonalizada?: NormaLegislacionItem[];
+  temasPersonalizados?: TemaTemarioOficialItem[];
   onCerrar: () => void;
   onGuardar: (examenActualizado: ExamenCompleto) => void;
 }
 
 export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalProps> = ({
   examen,
+  legislacionPersonalizada,
+  temasPersonalizados,
   onCerrar,
   onGuardar,
 }) => {
-  const examenInicial = useMemo(() => migrarCatalogacionExamen(examen), [examen]);
+  const catalogoLeyesActivo = useMemo(
+    () => obtenerCatalogoLeyesActivo(legislacionPersonalizada, temasPersonalizados),
+    [legislacionPersonalizada, temasPersonalizados]
+  );
+
+  const mapaLeyesActivo = useMemo(
+    () => obtenerMapaLeyesActivo(legislacionPersonalizada, temasPersonalizados),
+    [legislacionPersonalizada, temasPersonalizados]
+  );
+
+  const temasCatalogoActivo = useMemo(
+    () => obtenerTemasCatalogoActivo(temasPersonalizados),
+    [temasPersonalizados]
+  );
+
+  const examenInicial = useMemo(() => {
+    if (legislacionPersonalizada || temasPersonalizados) {
+      sincronizarCatalogoDesdeLegislacionYTemario(
+        legislacionPersonalizada || [],
+        temasPersonalizados || []
+      );
+    }
+    return migrarCatalogacionExamen(examen);
+  }, [examen, legislacionPersonalizada, temasPersonalizados]);
 
   const [bloqueExamen, setBloqueExamen] = useState<BloqueCatalogoId>(
     examenInicial.bloque || 'B3'
@@ -78,16 +108,18 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
       if (filtroBloquePregunta !== 'todos' && p.bloque !== filtroBloquePregunta) return false;
       if (soloSinTema && p.temaId) return false;
       if (q) {
+        const nombreLey = p.ley ? mapaLeyesActivo[p.ley]?.nombreCorto || '' : '';
         const hayTexto =
           (p.enunciado || '').toLowerCase().includes(q) ||
           (p.ley || '').toLowerCase().includes(q) ||
+          nombreLey.toLowerCase().includes(q) ||
           (p.temaId || '').toLowerCase().includes(q) ||
           String(p.id).includes(q);
         if (!hayTexto) return false;
       }
       return true;
     });
-  }, [preguntas, busquedaPregunta, filtroBloquePregunta, soloSinTema]);
+  }, [preguntas, busquedaPregunta, filtroBloquePregunta, soloSinTema, mapaLeyesActivo]);
 
   const actualizarPregunta = (
     idxEnOriginal: number,
@@ -99,7 +131,7 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
   };
 
   const handleCambiarLeyPregunta = (idxEnOriginal: number, nuevaLey: CodigoLeyCanonica) => {
-    const def = LEYES_CATALOGO_POR_CODIGO[nuevaLey];
+    const def = mapaLeyesActivo[nuevaLey];
     actualizarPregunta(idxEnOriginal, {
       ley: nuevaLey,
       ...(def && nuevaLey !== 'OTRAS' ? { bloque: def.bloquePorDefecto } : {}),
@@ -108,7 +140,7 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
 
   const handleCambiarLeyExamen = (nuevaLey: CodigoLeyCanonica) => {
     setLeyPrincipalExamen(nuevaLey);
-    const def = LEYES_CATALOGO_POR_CODIGO[nuevaLey];
+    const def = mapaLeyesActivo[nuevaLey];
     if (def && nuevaLey !== 'OTRAS') {
       setBloqueExamen(def.bloquePorDefecto);
     }
@@ -126,6 +158,12 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
   };
 
   const autoDetectarTodo = () => {
+    if (legislacionPersonalizada || temasPersonalizados) {
+      sincronizarCatalogoDesdeLegislacionYTemario(
+        legislacionPersonalizada || [],
+        temasPersonalizados || []
+      );
+    }
     const limpio: ExamenCompleto = {
       ...examen,
       bloque: undefined,
@@ -153,6 +191,12 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
   };
 
   const handleGuardar = () => {
+    if (legislacionPersonalizada || temasPersonalizados) {
+      sincronizarCatalogoDesdeLegislacionYTemario(
+        legislacionPersonalizada || [],
+        temasPersonalizados || []
+      );
+    }
     const examenActualizado = sincronizarCamposLegacyDesdeCatalogacion(
       {
         ...examen,
@@ -166,8 +210,19 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
     onGuardar(examenActualizado);
   };
 
-  const leyesDelBloqueExamen = obtenerLeyesDeBloque(bloqueExamen);
-  const temasDelBloqueExamen = obtenerTemasDeBloque(bloqueExamen);
+  const leyesDelBloqueExamen = useMemo(
+    () => obtenerLeyesDeBloque(bloqueExamen, legislacionPersonalizada, temasPersonalizados),
+    [bloqueExamen, legislacionPersonalizada, temasPersonalizados]
+  );
+  const temasDelBloqueExamen = useMemo(
+    () => obtenerTemasDeBloque(bloqueExamen, temasPersonalizados),
+    [bloqueExamen, temasPersonalizados]
+  );
+
+  const formatearEtiquetaLey = (l: { codigo: string; nombreCorto: string; esPersonalizada?: boolean }) => {
+    const prefijo = l.codigo.startsWith('NORM_') ? '' : `${l.codigo} · `;
+    return `${prefijo}${l.nombreCorto}${l.esPersonalizada ? ' ★' : ''}`;
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
@@ -260,14 +315,14 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
                   <optgroup label={`Recomendadas en ${bloqueExamen}`}>
                     {leyesDelBloqueExamen.map((l) => (
                       <option key={l.codigo} value={l.codigo}>
-                        {l.codigo} · {l.nombreCorto}
+                        {formatearEtiquetaLey(l)}
                       </option>
                     ))}
                   </optgroup>
-                  <optgroup label="Todo el catálogo maestro C1">
-                    {CATALOGO_LEYES_MAESTRO.map((l) => (
+                  <optgroup label="Todo el catálogo (Legislación y Temario)">
+                    {catalogoLeyesActivo.map((l) => (
                       <option key={`all-${l.codigo}`} value={l.codigo}>
-                        [{l.bloquePorDefecto}] {l.codigo} · {l.nombreCorto}
+                        [{l.bloquePorDefecto}] {formatearEtiquetaLey(l)}
                       </option>
                     ))}
                   </optgroup>
@@ -287,14 +342,14 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
                   <optgroup label={`Temas de ${bloqueExamen}`}>
                     {temasDelBloqueExamen.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.id} · T{t.numero} {t.titulo.slice(0, 48)}
+                        {t.id} · T{t.numero} {t.titulo.slice(0, 48)}{t.esPersonalizado ? ' ★' : ''}
                       </option>
                     ))}
                   </optgroup>
                   <optgroup label="Todos los temas C1 AGE / CAM">
-                    {TEMAS_CATALOGO_MAESTRO.map((t) => (
+                    {temasCatalogoActivo.map((t) => (
                       <option key={`all-${t.id}`} value={t.id}>
-                        [{t.bloque}] {t.id} · T{t.numero} {t.titulo.slice(0, 42)}
+                        [{t.bloque}] {t.id} · T{t.numero} {t.titulo.slice(0, 42)}{t.esPersonalizado ? ' ★' : ''}
                       </option>
                     ))}
                   </optgroup>
@@ -406,7 +461,7 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
                   {preguntasFiltradas.map((p) => {
                     const idxOriginal = preguntas.indexOf(p);
                     const bloqueP = p.bloque || 'B3';
-                    const temasSugeridosP = obtenerTemasDeBloque(bloqueP);
+                    const temasSugeridosP = obtenerTemasDeBloque(bloqueP, temasPersonalizados);
                     return (
                       <tr
                         key={`${p.id}-${idxOriginal}`}
@@ -429,7 +484,7 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
                                   key={sec}
                                   className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[9.5px] font-mono text-slate-500 dark:text-slate-400"
                                 >
-                                  +{sec}
+                                  +{mapaLeyesActivo[sec]?.nombreCorto || sec}
                                 </span>
                               ))}
                             </div>
@@ -463,9 +518,9 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
                             }
                             className="w-full py-1 px-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-800 dark:text-slate-100"
                           >
-                            {CATALOGO_LEYES_MAESTRO.map((l) => (
+                            {catalogoLeyesActivo.map((l) => (
                               <option key={l.codigo} value={l.codigo}>
-                                {l.codigo} · {l.nombreCorto}
+                                {formatearEtiquetaLey(l)}
                               </option>
                             ))}
                           </select>
@@ -484,18 +539,18 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
                             <optgroup label={`Temas ${bloqueP}`}>
                               {temasSugeridosP.map((t) => (
                                 <option key={t.id} value={t.id}>
-                                  {t.id} · T{t.numero} {t.titulo.slice(0, 26)}
+                                  {t.id} · T{t.numero} {t.titulo.slice(0, 26)}{t.esPersonalizado ? ' ★' : ''}
                                 </option>
                               ))}
                             </optgroup>
                             <optgroup label="Otros temas">
-                              {TEMAS_CATALOGO_MAESTRO.filter((t) => t.bloque !== bloqueP).map(
-                                (t) => (
+                              {temasCatalogoActivo
+                                .filter((t) => t.bloque !== bloqueP)
+                                .map((t) => (
                                   <option key={t.id} value={t.id}>
-                                    [{t.bloque}] {t.id}
+                                    [{t.bloque}] {t.id} · T{t.numero}
                                   </option>
-                                )
-                              )}
+                                ))}
                             </optgroup>
                           </select>
                         </td>

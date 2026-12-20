@@ -1647,6 +1647,68 @@ export function examenCoincideConNorma(
   examen: ExamenCompleto,
   norma: NormaLegislacionItem
 ): boolean {
+  // 1. Emparejamiento directo con la nueva catalogación en dos niveles (leyPrincipal / leyesCanonicas / preguntas[].ley)
+  const codigoNormaExplicit = (norma.codigoCatalogo || '').trim().toUpperCase();
+  const slugIdNorma = `NORM_${(norma.id || '')
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 26)}`;
+  const codigosCandidatosNorma = new Set<string>(
+    [codigoNormaExplicit, slugIdNorma].filter(Boolean)
+  );
+  // Mapeo directo de códigos BOE habituales a códigos base del catálogo maestro
+  const boeACodigo: Record<string, string> = {
+    'BOE-A-1978-31229': 'CE',
+    'BOE-A-1997-25336': 'L50_97',
+    'BOE-A-1979-23709': 'LOTC',
+    'BOE-A-2013-12887': 'LTAIBG',
+    'BOE-A-2018-16673': 'LOPDGDD',
+    'BOE-A-2021-5032': 'RD203',
+    'BOE-A-2011-18541': 'RD1708',
+    'BOE-A-2007-6115': 'IGUALDAD',
+    'BOE-A-1996-4997': 'ATENCION',
+    'BOE-A-2015-10565': 'LPAC',
+    'BOE-A-2015-10566': 'LRJSP',
+    'BOE-A-2017-12902': 'LCSP',
+    'BOE-A-1998-16718': 'LJCA',
+    'BOE-A-2015-11719': 'TREBEP',
+    'BOE-A-1995-8729': 'RD364',
+    'BOE-A-1995-8730': 'RD365',
+    'BOE-A-1985-151': 'L53_84',
+    'BOE-A-2019-7414': 'CONV_IV',
+    'BOE-A-2015-11724': 'SS',
+    'BOE-A-1995-24292': 'LPRL',
+    'BOE-A-2003-21614': 'LGP',
+    'BOE-A-2012-5730': 'LOEPSF',
+    'BOE-A-2003-20977': 'LGS',
+    'BOE-A-1983-6317': 'EA_CAM',
+    'BOE-A-1984-2652': 'L1_83',
+    'BOE-A-1991-3152': 'L9_90',
+    'BOE-A-1986-12316': 'L1_86',
+  };
+  if (norma.codigoBOE && boeACodigo[norma.codigoBOE.toUpperCase()]) {
+    codigosCandidatosNorma.add(boeACodigo[norma.codigoBOE.toUpperCase()]);
+  }
+  if (norma.id === 'tratados-ue') codigosCandidatosNorma.add('UE');
+
+  const codigosExamen = new Set<string>();
+  if (examen.leyPrincipal) codigosExamen.add(String(examen.leyPrincipal).toUpperCase());
+  (examen.leyesCanonicas || []).forEach((c) => codigosExamen.add(String(c).toUpperCase()));
+  (examen.preguntas || []).forEach((p) => {
+    if (p.ley) codigosExamen.add(String(p.ley).toUpperCase());
+    (p.leyesSecundarias || []).forEach((s) => codigosExamen.add(String(s).toUpperCase()));
+  });
+
+  for (const cod of codigosCandidatosNorma) {
+    if (codigosExamen.has(cod)) {
+      return true;
+    }
+  }
+
+  // 2. Emparejamiento clásico retrocompatible por leyesBOEAplicadas, número de ley y palabras clave
   const leyesExamen = (examen.leyesBOEAplicadas || []).map(normalizarTextoMatch);
   const siglaNorm = normalizarTextoMatch(norma.sigla);
   const tituloNorm = normalizarTextoMatch(norma.titulo);
@@ -1687,7 +1749,7 @@ export function examenCoincideConNorma(
 }
 
 /**
- * Comprueba si un examen del banco está vinculado explícitamente (temasVinculados)
+ * Comprueba si un examen del banco está vinculado explícitamente (temaId / temasVinculados / preguntas[].temaId)
  * o mediante sus leyes relacionadas con un tema oficial del temario C1 AGE / C1 CAM.
  */
 export function examenCoincideConTema(
@@ -1696,7 +1758,11 @@ export function examenCoincideConTema(
   catalogoNormas: NormaLegislacionItem[]
 ): { vinculado: boolean; esExplicito: boolean } {
   const explicitos = examen.temasVinculados || [];
-  if (explicitos.includes(tema.id)) {
+  if (
+    examen.temaId === tema.id ||
+    explicitos.includes(tema.id) ||
+    (examen.preguntas || []).some((p) => p.temaId === tema.id)
+  ) {
     return { vinculado: true, esExplicito: true };
   }
 

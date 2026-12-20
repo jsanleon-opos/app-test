@@ -7,14 +7,13 @@ import {
 import {
   BLOQUES_CATALOGO_POR_ID,
   BloqueCatalogoId,
-  CATALOGO_LEYES_MAESTRO,
   CODIGOS_BLOQUE_VALIDOS,
-  CODIGOS_LEY_VALIDOS,
   CodigoLeyCanonica,
-  LEYES_CATALOGO_POR_CODIGO,
   normalizarTemaIdCatalogo,
-  TEMAS_CATALOGO_MAESTRO,
-  TEMAS_CATALOGO_POR_ID,
+  obtenerCatalogoLeyesActivo,
+  obtenerMapaLeyesActivo,
+  obtenerMapaTemasActivo,
+  obtenerTemasCatalogoActivo,
 } from '../constants/catalogoMaestroC1';
 
 /**
@@ -67,8 +66,11 @@ export function normalizarCodigoLeyDesdeTexto(
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
+  const catalogoActivo = obtenerCatalogoLeyesActivo();
+  const mapaActivo = obtenerMapaLeyesActivo();
+
   const upper = trimmed.toUpperCase();
-  if (CODIGOS_LEY_VALIDOS.has(upper as CodigoLeyCanonica)) {
+  if (mapaActivo[upper]) {
     return upper as CodigoLeyCanonica;
   }
 
@@ -77,8 +79,8 @@ export function normalizarCodigoLeyDesdeTexto(
     return null;
   }
 
-  // 1. Coincidencia exacta contra aliases del catálogo maestro
-  for (const def of CATALOGO_LEYES_MAESTRO) {
+  // 1. Coincidencia exacta contra aliases del catálogo activo (incluye normas personalizadas)
+  for (const def of catalogoActivo) {
     if (def.codigo === 'OTRAS') continue;
     if (def.aliases.some((alias) => alias === plano)) {
       return def.codigo;
@@ -95,14 +97,17 @@ export function normalizarCodigoLeyDesdeTexto(
     return 'LRJSP_ORG';
   }
 
-  // 3. Evaluar regex específicos del catálogo (CAM prioritario si el ámbito es CAM o hay cita expresa CAM)
+  // 3. Evaluar regex específicos del catálogo activo (priorizando personalizadas/CAM según ámbito)
+  const personalizadas = catalogoActivo.filter((l) => l.esPersonalizada && l.codigo !== 'OTRAS');
+  const resto = catalogoActivo.filter((l) => !l.esPersonalizada && l.codigo !== 'OTRAS');
+  const ordenBase = [...personalizadas, ...resto];
   const ordenEvaluacion =
     ambito === 'CAM'
       ? [
-          ...CATALOGO_LEYES_MAESTRO.filter((l) => l.esCAM),
-          ...CATALOGO_LEYES_MAESTRO.filter((l) => !l.esCAM && l.codigo !== 'OTRAS'),
+          ...ordenBase.filter((l) => l.esCAM),
+          ...ordenBase.filter((l) => !l.esCAM),
         ]
-      : CATALOGO_LEYES_MAESTRO.filter((l) => l.codigo !== 'OTRAS');
+      : ordenBase;
 
   for (const def of ordenEvaluacion) {
     if (def.patronesRegex.some((re) => re.test(trimmed) || re.test(plano))) {
@@ -121,6 +126,7 @@ export function detectarLeyesCanonicasEnTexto(
   const plano = normalizarTextoPlano(texto);
   const detectadas: CodigoLeyCanonica[] = [];
   const vistas = new Set<CodigoLeyCanonica>();
+  const catalogoActivo = obtenerCatalogoLeyesActivo();
 
   const agregar = (code: CodigoLeyCanonica | null) => {
     if (!code || code === 'OTRAS' || vistas.has(code)) return;
@@ -134,14 +140,13 @@ export function detectarLeyesCanonicasEnTexto(
   const lista =
     ambito === 'CAM'
       ? [
-          ...CATALOGO_LEYES_MAESTRO.filter((l) => l.esCAM),
-          ...CATALOGO_LEYES_MAESTRO.filter((l) => !l.esCAM && l.codigo !== 'OTRAS'),
+          ...catalogoActivo.filter((l) => l.esCAM && l.codigo !== 'OTRAS'),
+          ...catalogoActivo.filter((l) => !l.esCAM && l.codigo !== 'OTRAS'),
         ]
-      : CATALOGO_LEYES_MAESTRO.filter((l) => l.codigo !== 'OTRAS');
+      : catalogoActivo.filter((l) => l.codigo !== 'OTRAS');
 
   for (const def of lista) {
     if (def.patronesRegex.some((re) => re.test(texto) || re.test(plano))) {
-      // Evitar añadir LRJSP si ya detectamos LRJSP_ORG como único contexto organizativo
       if (def.codigo === 'LRJSP' && vistas.has('LRJSP_ORG') && !/\b(?:sancionador|patrimonial|convenio|colegiado|avocacion|delegacion|encomienda)\b/i.test(plano)) {
         continue;
       }
@@ -159,23 +164,26 @@ export function inferirTemaIdDesdeCatalogo(
   ambito?: ConvocatoriaAmbito
 ): string | null {
   const plano = normalizarTextoPlano(textoContexto);
-  const defLey = LEYES_CATALOGO_POR_CODIGO[ley];
+  const mapaLeyes = obtenerMapaLeyesActivo();
+  const temasActivos = obtenerTemasCatalogoActivo();
+  const mapaTemas = obtenerMapaTemasActivo();
+  const defLey = mapaLeyes[ley];
 
   // Candidatos del bloque o sugeridos por la ley
   const temasSugeridos = (defLey?.temasSugeridos || [])
-    .map((id) => TEMAS_CATALOGO_POR_ID[id])
+    .map((id) => mapaTemas[id])
     .filter(Boolean);
 
   const candidatosPorAmbito =
     ambito === 'CAM'
       ? [
           ...temasSugeridos.filter((t) => t.ambito === 'CAM'),
-          ...TEMAS_CATALOGO_MAESTRO.filter((t) => t.ambito === 'CAM'),
+          ...temasActivos.filter((t) => t.ambito === 'CAM'),
           ...temasSugeridos.filter((t) => t.ambito === 'AGE'),
         ]
       : [
           ...temasSugeridos.filter((t) => t.ambito === 'AGE'),
-          ...TEMAS_CATALOGO_MAESTRO.filter((t) => t.bloque === bloque),
+          ...temasActivos.filter((t) => t.bloque === bloque),
         ];
 
   // Deduplicar candidatos manteniendo prioridad
@@ -332,16 +340,15 @@ export function migrarCatalogacionPregunta(
     'OTRAS';
 
   // 2. Resolver `bloque` canónico (garantizado siempre resuelto)
-  const bloqueDesdeLey = LEYES_CATALOGO_POR_CODIGO[leyFinal]?.bloquePorDefecto;
+  const mapaLeyesActivo = obtenerMapaLeyesActivo();
+  const bloqueDesdeLey = mapaLeyesActivo[leyFinal]?.bloquePorDefecto;
   const bloqueFinal: BloqueCatalogoId =
     bloqueExplicito ||
     (leyFinal !== 'OTRAS' ? bloqueDesdeLey : null) ||
     bloquePadre ||
     (ambito === 'CAM' ? 'CAM' : 'B3');
 
-  // Si `leyFinal` quedó en OTRAS pero tenemos un bloque claro por herencia/temática, mantener OTRAS
-  // (respetando la semántica de ley canónica conocida, o si venía explícitamente OTRAS).
-  if (!LEYES_CATALOGO_POR_CODIGO[leyFinal]) {
+  if (!mapaLeyesActivo[leyFinal]) {
     leyFinal = 'OTRAS';
   }
 
@@ -437,9 +444,10 @@ export function migrarCatalogacionExamen(examen: ExamenCompleto): ExamenCompleto
       : null) ||
     normalizarCodigoLeyDesdeTexto(examen.titulo, examen.ambito);
 
+  const mapaLeyesActivo = obtenerMapaLeyesActivo();
   const bloquePadrePrevio =
     normalizarBloqueCatalogo(examen.bloque) ||
-    (leyPadrePrevia ? LEYES_CATALOGO_POR_CODIGO[leyPadrePrevia]?.bloquePorDefecto : null) ||
+    (leyPadrePrevia ? mapaLeyesActivo[leyPadrePrevia]?.bloquePorDefecto : null) ||
     deducirBloqueDesdeTematicaLegacy(examen.tematicas?.[0], examen.ambito) ||
     (examen.ambito === 'CAM' ? 'CAM' : null);
 
@@ -577,9 +585,10 @@ export function sincronizarCamposLegacyDesdeCatalogacion(
 
   let leyesBOEFinal = migrado.leyesBOEAplicadas;
   if (opciones?.actualizarEtiquetasBOE) {
+    const mapaLeyesActivo = obtenerMapaLeyesActivo();
     const etiquetasDesdeCatalogo = (migrado.leyesCanonicas || [])
       .filter((c) => c !== 'OTRAS')
-      .map((c) => LEYES_CATALOGO_POR_CODIGO[c]?.etiquetaBOE)
+      .map((c) => mapaLeyesActivo[c]?.etiquetaBOE)
       .filter((e): e is string => Boolean(e));
     if (etiquetasDesdeCatalogo.length > 0) {
       leyesBOEFinal = Array.from(new Set(etiquetasDesdeCatalogo));

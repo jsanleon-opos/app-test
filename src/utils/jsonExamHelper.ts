@@ -14,6 +14,7 @@ import {
   RecursoArgumentacionPregunta,
   DocumentoBibliotecaItem,
   NormaLegislacionItem,
+  TemaTemarioOficialItem,
   ProgresoTemaUsuario,
   NotasNormaUsuario,
   UsoModuloRegistrado,
@@ -30,6 +31,7 @@ import {
   resolverDatosBOEOficial,
 } from './tematicaClassifier';
 import { migrarCatalogacionExamen } from './catalogoMigrator';
+import { sincronizarCatalogoDesdeLegislacionYTemario } from '../constants/catalogoMaestroC1';
 import {
   DOCUMENTOS_INICIALES_BIBLIOTECA,
   SUBTEMAS_PREDEFINIDOS_BIBLIOTECA,
@@ -4870,6 +4872,7 @@ export interface CopiaSeguridadIntegral {
   testsDescargadosPDF: any[];
   sesionExamenActiva?: any;
   legislacionPersonalizada?: NormaLegislacionItem[];
+  temasPersonalizados?: TemaTemarioOficialItem[];
   progresoTemarioUsuario?: Record<string, ProgresoTemaUsuario>;
   notasNormasUsuario?: Record<string, NotasNormaUsuario>;
   clavesAdicionalesLocalStorage?: Record<string, string>;
@@ -5177,6 +5180,10 @@ export async function exportarCopiaSeguridadAvanzada(
     'c1_legislacion_personalizada',
     []
   );
+  const temasPersonalizadosActual = leerDatoPersistenteSincrono<TemaTemarioOficialItem[]>(
+    'c1_temas_personalizados',
+    []
+  );
   const progresoTemarioActual = leerDatoPersistenteSincrono<Record<string, ProgresoTemaUsuario>>(
     'c1_progreso_temario_usuario',
     {}
@@ -5322,6 +5329,12 @@ export async function exportarCopiaSeguridadAvanzada(
         ? []
         : Array.isArray(legislacionPersonalizadaActual)
         ? legislacionPersonalizadaActual
+        : [],
+    temasPersonalizados:
+      modalidad === 'seleccion_examenes'
+        ? []
+        : Array.isArray(temasPersonalizadosActual)
+        ? temasPersonalizadosActual
         : [],
     progresoTemarioUsuario:
       modalidad === 'seleccion_examenes' ? {} : progresoTemarioActual || {},
@@ -5624,6 +5637,7 @@ export interface ResultadoRestauracionCopia {
   recursosRestaurados: number;
   preguntasBancoTotales: number;
   legislacionPersonalizada?: NormaLegislacionItem[];
+  temasPersonalizados?: TemaTemarioOficialItem[];
   progresoTemarioUsuario?: Record<string, ProgresoTemaUsuario>;
   notasNormasUsuario?: Record<string, NotasNormaUsuario>;
 }
@@ -5944,6 +5958,31 @@ export function restaurarCopiaSeguridadCompleta(
     guardarEnLocalStorageSeguro('c1_legislacion_personalizada', legislacionPersonalizadaRestaurada);
   }
 
+  let temasPersonalizadosRestaurados = leerDatoPersistenteSincrono<TemaTemarioOficialItem[]>(
+    'c1_temas_personalizados',
+    []
+  );
+  if (Array.isArray(parsed.temasPersonalizados)) {
+    if (modo === 'reemplazar' && modalidadDetectada !== 'seleccion_examenes') {
+      temasPersonalizadosRestaurados = parsed.temasPersonalizados;
+    } else {
+      const mapaTemas = new Map<string, TemaTemarioOficialItem>();
+      (Array.isArray(temasPersonalizadosRestaurados) ? temasPersonalizadosRestaurados : []).forEach((t) => {
+        if (t && t.id) mapaTemas.set(t.id, t);
+      });
+      parsed.temasPersonalizados.forEach((t: TemaTemarioOficialItem) => {
+        if (t && t.id) mapaTemas.set(t.id, t);
+      });
+      temasPersonalizadosRestaurados = Array.from(mapaTemas.values());
+    }
+    guardarEnLocalStorageSeguro('c1_temas_personalizados', temasPersonalizadosRestaurados);
+  }
+
+  sincronizarCatalogoDesdeLegislacionYTemario(
+    Array.isArray(legislacionPersonalizadaRestaurada) ? legislacionPersonalizadaRestaurada : [],
+    Array.isArray(temasPersonalizadosRestaurados) ? temasPersonalizadosRestaurados : []
+  );
+
   let progresoTemarioRestaurado = leerDatoPersistenteSincrono<Record<string, ProgresoTemaUsuario>>(
     'c1_progreso_temario_usuario',
     {}
@@ -5983,6 +6022,7 @@ export function restaurarCopiaSeguridadCompleta(
     recursosRestaurados: recursosCount,
     preguntasBancoTotales,
     legislacionPersonalizada: legislacionPersonalizadaRestaurada,
+    temasPersonalizados: temasPersonalizadosRestaurados,
     progresoTemarioUsuario: progresoTemarioRestaurado,
     notasNormasUsuario: notasNormasRestauradas,
   };

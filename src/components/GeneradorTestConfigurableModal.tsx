@@ -4,14 +4,14 @@ import {
   CodigoLeyCanonica,
   ConvocatoriaAmbito,
   ExamenCompleto,
+  NormaLegislacionItem,
+  TemaTemarioOficialItem,
 } from '../types';
 import {
-  BLOQUES_CATALOGO_POR_ID,
   BLOQUES_OFICIALES_CATALOGO,
-  CATALOGO_LEYES_MAESTRO,
-  LEYES_CATALOGO_POR_CODIGO,
-  TEMAS_CATALOGO_MAESTRO,
-  TEMAS_CATALOGO_POR_ID,
+  obtenerCatalogoLeyesActivo,
+  obtenerTemasCatalogoActivo,
+  sincronizarCatalogoDesdeLegislacionYTemario,
 } from '../constants/catalogoMaestroC1';
 import {
   ReglaRepartoTest,
@@ -22,6 +22,8 @@ import {
 
 interface GeneradorTestConfigurableModalProps {
   bancoExamenes: ExamenCompleto[];
+  legislacionPersonalizada?: NormaLegislacionItem[];
+  temasPersonalizados?: TemaTemarioOficialItem[];
   onCerrar: () => void;
   onGuardarEnBanco: (examen: ExamenCompleto) => void;
   onGuardarEIniciar?: (examen: ExamenCompleto) => void;
@@ -33,10 +35,22 @@ function crearIdRegla(): string {
 
 export const GeneradorTestConfigurableModal: React.FC<GeneradorTestConfigurableModalProps> = ({
   bancoExamenes,
+  legislacionPersonalizada,
+  temasPersonalizados,
   onCerrar,
   onGuardarEnBanco,
   onGuardarEIniciar,
 }) => {
+  const catalogoLeyesActivo = useMemo(
+    () => obtenerCatalogoLeyesActivo(legislacionPersonalizada, temasPersonalizados),
+    [legislacionPersonalizada, temasPersonalizados]
+  );
+
+  const temasCatalogoActivo = useMemo(
+    () => obtenerTemasCatalogoActivo(temasPersonalizados),
+    [temasPersonalizados]
+  );
+
   const [titulo, setTitulo] = useState('');
   const [ambito, setAmbito] = useState<ConvocatoriaAmbito>('AGE');
   const [totalPreguntas, setTotalPreguntas] = useState<number>(70);
@@ -53,13 +67,17 @@ export const GeneradorTestConfigurableModal: React.FC<GeneradorTestConfigurableM
   ]);
   const [avisosGeneracion, setAvisosGeneracion] = useState<string[]>([]);
 
-  const inventario = useMemo(
-    () =>
-      obtenerInventarioCatalogoBanco(bancoExamenes, {
-        excluirRequiereContexto,
-      }),
-    [bancoExamenes, excluirRequiereContexto]
-  );
+  const inventario = useMemo(() => {
+    if (legislacionPersonalizada || temasPersonalizados) {
+      sincronizarCatalogoDesdeLegislacionYTemario(
+        legislacionPersonalizada || [],
+        temasPersonalizados || []
+      );
+    }
+    return obtenerInventarioCatalogoBanco(bancoExamenes, {
+      excluirRequiereContexto,
+    });
+  }, [bancoExamenes, excluirRequiereContexto, legislacionPersonalizada, temasPersonalizados]);
 
   const disponibilidadDeRegla = (tipo: TipoReglaReparto, clave: string): number => {
     if (tipo === 'bloque') {
@@ -129,12 +147,12 @@ export const GeneradorTestConfigurableModal: React.FC<GeneradorTestConfigurableM
       if (tipoInicial === 'bloque') {
         clave = 'B3';
       } else if (tipoInicial === 'ley') {
-        const primeraDisponible = CATALOGO_LEYES_MAESTRO.find(
+        const primeraDisponible = catalogoLeyesActivo.find(
           (l) => (inventario.porLey[l.codigo] || 0) > 0
         );
         clave = primeraDisponible?.codigo || 'LPAC';
       } else {
-        const primerTema = TEMAS_CATALOGO_MAESTRO.find(
+        const primerTema = temasCatalogoActivo.find(
           (t) => (inventario.porTema[t.id] || 0) > 0
         );
         clave = primerTema?.id || 'age_b3_t2';
@@ -159,7 +177,7 @@ export const GeneradorTestConfigurableModal: React.FC<GeneradorTestConfigurableM
           else if (cambios.tipo === 'ley') next.clave = 'LPAC';
           else {
             const primerTema =
-              TEMAS_CATALOGO_MAESTRO.find((t) => (inventario.porTema[t.id] || 0) > 0)?.id ||
+              temasCatalogoActivo.find((t) => (inventario.porTema[t.id] || 0) > 0)?.id ||
               'age_b3_t2';
             next.clave = primerTema;
           }
@@ -174,6 +192,12 @@ export const GeneradorTestConfigurableModal: React.FC<GeneradorTestConfigurableM
   };
 
   const ejecutarGeneracion = (iniciarInmediato: boolean) => {
+    if (legislacionPersonalizada || temasPersonalizados) {
+      sincronizarCatalogoDesdeLegislacionYTemario(
+        legislacionPersonalizada || [],
+        temasPersonalizados || []
+      );
+    }
     const res = generarTestConfigurablePorReparto(bancoExamenes, {
       titulo: titulo.trim() || undefined,
       ambito,
@@ -202,22 +226,22 @@ export const GeneradorTestConfigurableModal: React.FC<GeneradorTestConfigurableM
   };
 
   const leyesOrdenadasConStock = useMemo(() => {
-    return [...CATALOGO_LEYES_MAESTRO].sort((a, b) => {
+    return [...catalogoLeyesActivo].sort((a, b) => {
       const ca = inventario.porLey[a.codigo] || 0;
       const cb = inventario.porLey[b.codigo] || 0;
       if (cb !== ca) return cb - ca;
-      return a.codigo.localeCompare(b.codigo);
+      return a.nombreCorto.localeCompare(b.nombreCorto);
     });
-  }, [inventario]);
+  }, [catalogoLeyesActivo, inventario]);
 
   const temasOrdenadosConStock = useMemo(() => {
-    return [...TEMAS_CATALOGO_MAESTRO].sort((a, b) => {
+    return [...temasCatalogoActivo].sort((a, b) => {
       const ca = inventario.porTema[a.id] || 0;
       const cb = inventario.porTema[b.id] || 0;
       if (cb !== ca) return cb - ca;
       return a.id.localeCompare(b.id);
     });
-  }, [inventario]);
+  }, [temasCatalogoActivo, inventario]);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
@@ -518,14 +542,15 @@ export const GeneradorTestConfigurableModal: React.FC<GeneradorTestConfigurableM
                         {regla.tipo === 'ley' &&
                           leyesOrdenadasConStock.map((l) => (
                             <option key={l.codigo} value={l.codigo}>
-                              [{l.bloquePorDefecto}] {l.codigo} · {l.nombreCorto} (
+                              [{l.bloquePorDefecto}] {l.codigo.startsWith('NORM_') ? '' : `${l.codigo} · `}
+                              {l.nombreCorto}{l.esPersonalizada ? ' ★' : ''} (
                               {inventario.porLey[l.codigo] || 0} disp.)
                             </option>
                           ))}
                         {regla.tipo === 'tema' &&
                           temasOrdenadosConStock.map((t) => (
                             <option key={t.id} value={t.id}>
-                              [{t.bloque}] {t.id} · T{t.numero} {t.titulo.slice(0, 40)} (
+                              [{t.bloque}] {t.id} · T{t.numero} {t.titulo.slice(0, 40)}{t.esPersonalizado ? ' ★' : ''} (
                               {inventario.porTema[t.id] || 0} disp.)
                             </option>
                           ))}

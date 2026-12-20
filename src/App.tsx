@@ -7,6 +7,9 @@ import {
   PreguntaExamen,
   DocumentoBibliotecaItem,
   NormaLegislacionItem,
+  TemaTemarioOficialItem,
+  BloqueCatalogoId,
+  CodigoLeyCanonica,
   ProgresoTemaUsuario,
   NotasNormaUsuario,
   UsoModuloRegistrado,
@@ -20,7 +23,7 @@ import { SeccionAnaliticaKPIs } from './components/SeccionAnaliticaKPIs';
 import { SeccionBibliotecaView } from './components/SeccionBibliotecaView';
 import { ProgresoTematicoDiarioWidget } from './components/ProgresoTematicoDiarioWidget';
 import { SeccionTestPreguntasFalladas } from './components/SeccionTestPreguntasFalladas';
-import { SelectorLeyesEInformaticaModal } from './components/SelectorLeyesEInformaticaModal';
+import { CatalogacionDosNivelesModal } from './components/CatalogacionDosNivelesModal';
 import { ExportarExamenPdfModal } from './components/ExportarExamenPdfModal';
 import { ExportarJsonDialogModal } from './components/ExportarJsonDialogModal';
 import { GestorCopiasSeguridadModal } from './components/GestorCopiasSeguridadModal';
@@ -29,9 +32,7 @@ import {
   EstadoProgresoCopiaSeguridad,
 } from './components/ProgresoCopiaSeguridadModal';
 import {
-  CATEGORIAS_TEMARIO_PROGRESO,
   CategoriaTemarioId,
-  clasificarExamenEnCategoriasTemario,
   coincideBusquedaExamenConSeparacionOficial,
   esCatalogacionPruebaOficial,
   esNormaGenerica,
@@ -39,7 +40,6 @@ import {
   ETIQUETA_CATALOGACION_TEST_OFICIAL,
   extraerPreguntasFalladasConsolidadas,
   normalizarClavePregunta,
-  obtenerLeyesNormalizadasDeExamen,
   obtenerNormaEfectivaDePregunta,
   registrarRespuestasEnControlFalladas,
 } from './utils/tematicaClassifier';
@@ -84,7 +84,21 @@ import {
   leerArchivoTextoOGzip,
 } from './utils/backupCompression';
 import { EXAMENES_PRECARGADOS_OFICIALES } from './constants/boeData';
-import { migrarCatalogacionExamen } from './utils/catalogoMigrator';
+import {
+  BLOQUES_OFICIALES_CATALOGO,
+  BLOQUES_CATALOGO_POR_ID,
+  obtenerCatalogoLeyesActivo,
+  obtenerLeyesDeBloque,
+  obtenerMapaLeyesActivo,
+  obtenerMapaTemasActivo,
+  obtenerTemasCatalogoActivo,
+  obtenerTemasDeBloque,
+  sincronizarCatalogoDesdeLegislacionYTemario,
+} from './constants/catalogoMaestroC1';
+import {
+  migrarCatalogacionExamen,
+  sincronizarCamposLegacyDesdeCatalogacion,
+} from './utils/catalogoMigrator';
 
 export default function App() {
   type TabApp =
@@ -124,6 +138,33 @@ export default function App() {
   const [examenesEliminadosIds, setExamenesEliminadosIds] = useState<string[]>(() =>
     leerDatoPersistenteSincrono<string[]>('c1_examenes_eliminados', [])
   );
+
+  // BASE DE DATOS 4 (cargada antes que Banco/Historial para sincronizar el catálogo maestro C1 al arranque)
+  const [legislacionPersonalizada, setLegislacionPersonalizada] = useState<NormaLegislacionItem[]>(() => {
+    const guardadas = leerDatoPersistenteSincrono<NormaLegislacionItem[]>('c1_legislacion_personalizada', []);
+    return Array.isArray(guardadas) ? guardadas : [];
+  });
+
+  const [temasPersonalizados, setTemasPersonalizados] = useState<TemaTemarioOficialItem[]>(() => {
+    const guardados = leerDatoPersistenteSincrono<TemaTemarioOficialItem[]>('c1_temas_personalizados', []);
+    return Array.isArray(guardados) ? guardados : [];
+  });
+
+  // Sincronizar catálogo maestro C1 en vivo con cualquier edición/alta en Legislación y Temario
+  const {
+    leyesCatalogoActivo,
+    mapaLeyesActivo,
+    temasCatalogoActivo,
+    mapaTemasActivo,
+  } = useMemo(() => {
+    sincronizarCatalogoDesdeLegislacionYTemario(legislacionPersonalizada, temasPersonalizados);
+    return {
+      leyesCatalogoActivo: obtenerCatalogoLeyesActivo(),
+      mapaLeyesActivo: obtenerMapaLeyesActivo(),
+      temasCatalogoActivo: obtenerTemasCatalogoActivo(),
+      mapaTemasActivo: obtenerMapaTemasActivo(),
+    };
+  }, [legislacionPersonalizada, temasPersonalizados]);
 
   // BASE DE DATOS 1: Banco de Exámenes cargado instantáneamente desde IndexedDB al iniciar la app
   const [bancoExamenes, setBancoExamenes] = useState<ExamenCompleto[]>(() => {
@@ -169,12 +210,6 @@ export default function App() {
     leerSubtemasBibliotecaDeLocalStorage()
   );
 
-  // BASE DE DATOS 4: Legislación personalizada, Progreso del Temario Oficial C1 (AGE y CAM) y Notas por norma
-  const [legislacionPersonalizada, setLegislacionPersonalizada] = useState<NormaLegislacionItem[]>(() => {
-    const guardadas = leerDatoPersistenteSincrono<NormaLegislacionItem[]>('c1_legislacion_personalizada', []);
-    return Array.isArray(guardadas) ? guardadas : [];
-  });
-
   const [progresoTemario, setProgresoTemario] = useState<Record<string, ProgresoTemaUsuario>>(() => {
     const guardado = leerDatoPersistenteSincrono<Record<string, ProgresoTemaUsuario>>(
       'c1_progreso_temario_usuario',
@@ -212,8 +247,9 @@ export default function App() {
   const [filtroCategoria, setFiltroCategoria] = useState<'todos' | CategoriaExamen>('todos');
   const [filtroAmbito, setFiltroAmbito] = useState<'todos' | 'AGE' | 'CAM' | 'AMBOS'>('todos');
   const [filtroEstado, setFiltroEstado] = useState<'todos' | 'apto' | 'no_apto' | 'pendiente'>('todos');
-  const [filtroTematicaHistorial, setFiltroTematicaHistorial] = useState<'todos' | CategoriaTemarioId>('todos');
-  const [filtroLeyHistorial, setFiltroLeyHistorial] = useState<'todas' | string>('todas');
+  const [filtroBloqueHistorial, setFiltroBloqueHistorial] = useState<'todos' | BloqueCatalogoId>('todos');
+  const [filtroLeyHistorial, setFiltroLeyHistorial] = useState<'todas' | CodigoLeyCanonica>('todas');
+  const [filtroTemaHistorial, setFiltroTemaHistorial] = useState<'todos' | string>('todos');
   const [filtroFechaTipo, setFiltroFechaTipo] = useState<'todos' | 'hoy' | 'semana' | 'mes' | 'rango'>('todos');
   const [filtroFechaDesde, setFiltroFechaDesde] = useState<string>('');
   const [filtroFechaHasta, setFiltroFechaHasta] = useState<string>('');
@@ -671,7 +707,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Handlers de Legislación personalizada, Progreso del Temario Oficial y Notas por Norma
+  // Handlers de Legislación personalizada, Temas personalizados, Progreso del Temario Oficial y Notas por Norma
   const handleGuardarNormaPersonalizada = (norma: NormaLegislacionItem) => {
     setLegislacionPersonalizada((prev) => {
       const existe = prev.some((n) => n.id === norma.id);
@@ -679,18 +715,43 @@ export default function App() {
         ? prev.map((n) => (n.id === norma.id ? norma : n))
         : [norma, ...prev];
       guardarEnLocalStorageSeguro('c1_legislacion_personalizada', updated);
+      sincronizarCatalogoDesdeLegislacionYTemario(updated, temasPersonalizados);
       return updated;
     });
-    mostrarToast(`Legislación "${norma.sigla}" guardada en tu base normativa`, 'exito');
+    mostrarToast(`Legislación "${norma.sigla}" guardada y sincronizada con la catalogación C1`, 'exito');
   };
 
   const handleEliminarNormaPersonalizada = (normaId: string) => {
     setLegislacionPersonalizada((prev) => {
       const updated = prev.filter((n) => n.id !== normaId);
       guardarEnLocalStorageSeguro('c1_legislacion_personalizada', updated);
+      sincronizarCatalogoDesdeLegislacionYTemario(updated, temasPersonalizados);
       return updated;
     });
-    mostrarToast('Norma personalizada eliminada de tu catálogo', 'info');
+    mostrarToast('Norma personalizada eliminada / restablecida en tu catálogo', 'info');
+  };
+
+  const handleGuardarTemaPersonalizado = (tema: TemaTemarioOficialItem) => {
+    setTemasPersonalizados((prev) => {
+      const existe = prev.some((t) => t.id === tema.id);
+      const updated = existe
+        ? prev.map((t) => (t.id === tema.id ? tema : t))
+        : [...prev, tema];
+      guardarEnLocalStorageSeguro('c1_temas_personalizados', updated);
+      sincronizarCatalogoDesdeLegislacionYTemario(legislacionPersonalizada, updated);
+      return updated;
+    });
+    mostrarToast(`Tema ${tema.numeroTema} (${tema.oposicion}): ${tema.titulo} guardado y sincronizado con la catalogación C1`, 'exito');
+  };
+
+  const handleEliminarTemaPersonalizado = (temaId: string) => {
+    setTemasPersonalizados((prev) => {
+      const updated = prev.filter((t) => t.id !== temaId);
+      guardarEnLocalStorageSeguro('c1_temas_personalizados', updated);
+      sincronizarCatalogoDesdeLegislacionYTemario(legislacionPersonalizada, updated);
+      return updated;
+    });
+    mostrarToast('Tema personalizado eliminado / restablecido en tu temario', 'info');
   };
 
   const handleActualizarProgresoTema = (
@@ -728,6 +789,14 @@ export default function App() {
     modo: 'fusionar' | 'reemplazar',
     nombreArchivo?: string
   ) => {
+    const nuevaLegis = Array.isArray(res.legislacionPersonalizada)
+      ? res.legislacionPersonalizada
+      : legislacionPersonalizada;
+    const nuevosTemas = Array.isArray(res.temasPersonalizados)
+      ? res.temasPersonalizados
+      : temasPersonalizados;
+    sincronizarCatalogoDesdeLegislacionYTemario(nuevaLegis, nuevosTemas);
+
     setBancoExamenes(res.bancoExamenes);
     setHistorialPruebas(res.historialPruebas);
     if (Array.isArray(res.almacenDudas)) {
@@ -741,6 +810,9 @@ export default function App() {
     }
     if (Array.isArray(res.legislacionPersonalizada)) {
       setLegislacionPersonalizada(res.legislacionPersonalizada);
+    }
+    if (Array.isArray(res.temasPersonalizados)) {
+      setTemasPersonalizados(res.temasPersonalizados);
     }
     if (res.progresoTemarioUsuario && typeof res.progresoTemarioUsuario === 'object') {
       setProgresoTemario(res.progresoTemarioUsuario);
@@ -1444,11 +1516,20 @@ export default function App() {
   };
 
   const handleCambiarTemasExamen = (examenId: string, nuevosTemas: string[]) => {
+    const aplicarTemas = (item: ExamenCompleto): ExamenCompleto => {
+      const temaPrincipal = nuevosTemas[0] || undefined;
+      return sincronizarCamposLegacyDesdeCatalogacion({
+        ...item,
+        temaId: temaPrincipal,
+        temasVinculados: nuevosTemas,
+      });
+    };
+
     let enBanco = false;
     const updBanco = bancoExamenes.map((item) => {
       if (item.id === examenId || item.testBaseId === examenId) {
         enBanco = true;
-        return { ...item, temasVinculados: nuevosTemas };
+        return aplicarTemas(item);
       }
       return item;
     });
@@ -1461,7 +1542,7 @@ export default function App() {
     const updHist = historialPruebas.map((item) => {
       if (item.id === examenId || item.testBaseId === examenId) {
         enHist = true;
-        return { ...item, temasVinculados: nuevosTemas };
+        return aplicarTemas(item);
       }
       return item;
     });
@@ -1756,14 +1837,15 @@ export default function App() {
     return counts;
   }, [historialPruebas]);
 
-  // Catálogo dinámico de leyes presentes en el Historial
-  const leyesDisponiblesHistorial = useMemo(() => {
-    const s = new Set<string>();
-    historialPruebas.forEach((ex) => {
-      obtenerLeyesNormalizadasDeExamen(ex).forEach((l) => s.add(l));
-    });
-    return Array.from(s).sort((a, b) => a.localeCompare(b));
-  }, [historialPruebas]);
+  const leyesFiltradasPorBloqueHistorial = useMemo(() => {
+    if (filtroBloqueHistorial === 'todos') return leyesCatalogoActivo;
+    return obtenerLeyesDeBloque(filtroBloqueHistorial);
+  }, [filtroBloqueHistorial, leyesCatalogoActivo]);
+
+  const temasFiltradosPorBloqueHistorial = useMemo(() => {
+    if (filtroBloqueHistorial === 'todos') return temasCatalogoActivo;
+    return obtenerTemasDeBloque(filtroBloqueHistorial);
+  }, [filtroBloqueHistorial, temasCatalogoActivo]);
 
   const conteoImportantesHistorial = useMemo(
     () => historialPruebas.filter((ex) => Boolean(ex.importante)).length,
@@ -1775,8 +1857,9 @@ export default function App() {
     filtroCategoria !== 'todos' ||
     filtroAmbito !== 'todos' ||
     filtroEstado !== 'todos' ||
-    filtroTematicaHistorial !== 'todos' ||
+    filtroBloqueHistorial !== 'todos' ||
     filtroLeyHistorial !== 'todas' ||
+    filtroTemaHistorial !== 'todos' ||
     filtroFechaTipo !== 'todos' ||
     filtroFechaDesde !== '' ||
     filtroFechaHasta !== '' ||
@@ -1787,12 +1870,30 @@ export default function App() {
     setFiltroCategoria('todos');
     setFiltroAmbito('todos');
     setFiltroEstado('todos');
-    setFiltroTematicaHistorial('todos');
+    setFiltroBloqueHistorial('todos');
     setFiltroLeyHistorial('todas');
+    setFiltroTemaHistorial('todos');
     setFiltroFechaTipo('todos');
     setFiltroFechaDesde('');
     setFiltroFechaHasta('');
     setSoloImportantesHistorial(false);
+  };
+
+  const obtenerCatalogacionResuelta = (ex: ExamenCompleto) => {
+    const m = ex.bloque && ex.leyPrincipal ? ex : migrarCatalogacionExamen(ex);
+    const bloque: BloqueCatalogoId = m.bloque || 'B3';
+    const bloquesIncluidos: BloqueCatalogoId[] =
+      Array.isArray(m.bloquesIncluidos) && m.bloquesIncluidos.length > 0 ? m.bloquesIncluidos : [bloque];
+    const leyPrincipal: CodigoLeyCanonica = m.leyPrincipal || 'OTRAS';
+    const leyesCanonicas: CodigoLeyCanonica[] =
+      Array.isArray(m.leyesCanonicas) && m.leyesCanonicas.length > 0 ? m.leyesCanonicas : [leyPrincipal];
+    return {
+      bloque,
+      bloquesIncluidos,
+      leyPrincipal,
+      leyesCanonicas,
+      temaId: m.temaId,
+    };
   };
 
   const examenesFiltradosYOrdenados = useMemo(() => {
@@ -1828,21 +1929,34 @@ export default function App() {
       });
     }
 
-    // 4B. Filtro por Categoría Temática / Informática
-    if (filtroTematicaHistorial !== 'todos') {
-      lista = lista.filter((ex) =>
-        clasificarExamenEnCategoriasTemario(ex).includes(filtroTematicaHistorial)
-      );
+    // 4B. Filtro unificado por Bloque C1 (B1–B6 / CAM)
+    if (filtroBloqueHistorial !== 'todos') {
+      lista = lista.filter((ex) => {
+        const res = obtenerCatalogacionResuelta(ex);
+        return res.bloque === filtroBloqueHistorial || res.bloquesIncluidos.includes(filtroBloqueHistorial);
+      });
     }
 
-    // 4C. Filtro por Ley / Norma BOE o Informática
+    // 4C. Filtro unificado por Ley / Materia del Catálogo Maestro (sincronizado con Legislación y Temario)
     if (filtroLeyHistorial !== 'todas') {
-      lista = lista.filter((ex) =>
-        obtenerLeyesNormalizadasDeExamen(ex).includes(filtroLeyHistorial)
-      );
+      lista = lista.filter((ex) => {
+        const res = obtenerCatalogacionResuelta(ex);
+        return res.leyPrincipal === filtroLeyHistorial || res.leyesCanonicas.includes(filtroLeyHistorial);
+      });
     }
 
-    // 4D. Filtro Solo Importantes / Destacados (★)
+    // 4D. Filtro unificado por Tema del Temario Oficial / Personalizado
+    if (filtroTemaHistorial !== 'todos') {
+      lista = lista.filter((ex) => {
+        const res = obtenerCatalogacionResuelta(ex);
+        return (
+          res.temaId === filtroTemaHistorial ||
+          (Array.isArray(ex.temasVinculados) && ex.temasVinculados.includes(filtroTemaHistorial))
+        );
+      });
+    }
+
+    // 4E. Filtro Solo Importantes / Destacados (★)
     if (soloImportantesHistorial) {
       lista = lista.filter((ex) => Boolean(ex.importante));
     }
@@ -1965,14 +2079,17 @@ export default function App() {
     filtroCategoria,
     filtroAmbito,
     filtroEstado,
-    filtroTematicaHistorial,
+    filtroBloqueHistorial,
     filtroLeyHistorial,
+    filtroTemaHistorial,
     filtroFechaTipo,
     filtroFechaDesde,
     filtroFechaHasta,
     soloImportantesHistorial,
     columnaOrden,
     direccionOrden,
+    legislacionPersonalizada,
+    temasPersonalizados,
   ]);
 
   useEffect(() => {
@@ -1982,8 +2099,9 @@ export default function App() {
     filtroCategoria,
     filtroAmbito,
     filtroEstado,
-    filtroTematicaHistorial,
+    filtroBloqueHistorial,
     filtroLeyHistorial,
+    filtroTemaHistorial,
     filtroFechaTipo,
     filtroFechaDesde,
     filtroFechaHasta,
@@ -2424,14 +2542,18 @@ export default function App() {
               bancoExamenes={bancoExamenes}
               historial={historialPruebas}
               legislacionPersonalizada={legislacionPersonalizada}
+              temasPersonalizados={temasPersonalizados}
               progresoTemario={progresoTemario}
               notasNormas={notasNormas}
               onGuardarNormaPersonalizada={handleGuardarNormaPersonalizada}
               onEliminarNormaPersonalizada={handleEliminarNormaPersonalizada}
+              onGuardarTemaPersonalizado={handleGuardarTemaPersonalizado}
+              onEliminarTemaPersonalizado={handleEliminarTemaPersonalizado}
               onActualizarProgresoTema={handleActualizarProgresoTema}
               onActualizarNotasNorma={handleActualizarNotasNorma}
               onCambiarLeyesExamen={handleCambiarLeyesExamen}
               onCambiarTemasExamen={handleCambiarTemasExamen}
+              onActualizarCatalogacionExamen={handleActualizarCatalogacionExamen}
               onIniciarExamen={iniciarExamenDesdeOtraSeccion}
               onIrABancoExamenes={() => setTabActiva('importar_json')}
             />
@@ -2562,6 +2684,8 @@ export default function App() {
             onCambiarAmbitoExamen={handleCambiarAmbitoExamen}
             onCambiarLeyesExamen={handleCambiarLeyesExamen}
             onActualizarCatalogacionExamen={handleActualizarCatalogacionExamen}
+            legislacionPersonalizada={legislacionPersonalizada}
+            temasPersonalizados={temasPersonalizados}
             onRenombrarExamen={(id, tit) => solicitarRenombrarExamen(id, tit)}
             onToggleImportanteExamen={handleToggleImportanteExamen}
             onActualizarUsosModulo={handleActualizarUsosModulo}
@@ -2963,22 +3087,65 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Fila 4: Filtro por Bloque Temático / Informática y por Ley / Materia Concreta */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/50 dark:border-slate-700/50">
+                  {/* Fila 4: Filtro unificado por Bloque, Ley / Materia y Tema (sincronizado con Legislación y Temario) */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/50 dark:border-slate-700/50">
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-black text-slate-400 uppercase font-mono shrink-0">
                         <i className="fa-solid fa-layer-group text-indigo-500 mr-1"></i>
-                        Temática:
+                        Bloque:
                       </span>
                       <select
-                        value={filtroTematicaHistorial}
-                        onChange={(e) => setFiltroTematicaHistorial(e.target.value as any)}
-                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
+                        value={filtroBloqueHistorial}
+                        onChange={(e) => {
+                          const b = e.target.value as 'todos' | BloqueCatalogoId;
+                          setFiltroBloqueHistorial(b);
+                          setFiltroLeyHistorial('todas');
+                          setFiltroTemaHistorial('todos');
+                        }}
+                        className="flex-1 min-w-0 py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
                       >
-                        <option value="todos">Todas las categorías temáticas C1 (Legislación e Informática)</option>
-                        {CATEGORIAS_TEMARIO_PROGRESO.map((cat) => (
-                          <option key={cat.id} value={cat.id}>
-                            {cat.sigla} · {cat.nombre}
+                        <option value="todos">Todos los bloques C1</option>
+                        {BLOQUES_OFICIALES_CATALOGO.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.nombreCorto}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-black text-slate-400 uppercase font-mono shrink-0">
+                        <i className="fa-solid fa-scale-balanced text-amber-500 mr-1"></i>
+                        Ley:
+                      </span>
+                      <select
+                        value={filtroLeyHistorial}
+                        onChange={(e) => setFiltroLeyHistorial(e.target.value as 'todas' | CodigoLeyCanonica)}
+                        className="flex-1 min-w-0 py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
+                      >
+                        <option value="todas">Todas las leyes ({leyesFiltradasPorBloqueHistorial.length})</option>
+                        {leyesFiltradasPorBloqueHistorial.map((ley) => (
+                          <option key={ley.codigo} value={ley.codigo}>
+                            [{ley.bloquePorDefecto}] {ley.nombreCorto}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-black text-slate-400 uppercase font-mono shrink-0">
+                        <i className="fa-solid fa-book-open text-teal-500 mr-1"></i>
+                        Tema:
+                      </span>
+                      <select
+                        value={filtroTemaHistorial}
+                        onChange={(e) => setFiltroTemaHistorial(e.target.value)}
+                        className="flex-1 min-w-0 py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
+                      >
+                        <option value="todos">Todos los temas ({temasFiltradosPorBloqueHistorial.length})</option>
+                        {temasFiltradosPorBloqueHistorial.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            [{t.ambito} T{t.numero}] {t.titulo}
                           </option>
                         ))}
                       </select>
@@ -2994,25 +3161,6 @@ export default function App() {
                         <i className="fa-solid fa-chart-line text-[10px]"></i>
                         <span className="hidden sm:inline">Evolución</span>
                       </button>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-black text-slate-400 uppercase font-mono shrink-0">
-                        <i className="fa-solid fa-scale-balanced text-amber-500 mr-1"></i>
-                        Ley / Materia:
-                      </span>
-                      <select
-                        value={filtroLeyHistorial}
-                        onChange={(e) => setFiltroLeyHistorial(e.target.value)}
-                        className="flex-1 py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
-                      >
-                        <option value="todas">Todas las leyes BOE y materias de Informática ({leyesDisponiblesHistorial.length})</option>
-                        {leyesDisponiblesHistorial.map((ley) => (
-                          <option key={ley} value={ley}>
-                            {ley}
-                          </option>
-                        ))}
-                      </select>
                     </div>
                   </div>
                 </div>
@@ -3260,30 +3408,42 @@ export default function App() {
                                   </span>
                                   <span>•</span>
                                   {(() => {
-                                    const leyesCat = obtenerLeyesNormalizadasDeExamen(item);
-                                    const primera = leyesCat[0] || 'Temario C1';
-                                    const esOfi = esCatalogacionPruebaOficial(primera);
+                                    const resCat = obtenerCatalogacionResuelta(item);
+                                    const bloqueDef = BLOQUES_CATALOGO_POR_ID[resCat.bloque];
+                                    const leyDef = mapaLeyesActivo[resCat.leyPrincipal];
+                                    const temaDef = resCat.temaId ? mapaTemasActivo[resCat.temaId] : undefined;
+                                    const etiquetaLey = leyDef?.nombreCorto || resCat.leyPrincipal;
                                     return (
-                                      <span
-                                        className={`px-1.5 py-0.2 rounded text-[9px] font-bold truncate max-w-[165px] ${
-                                          esOfi
-                                            ? primera === ETIQUETA_CATALOGACION_SUPUESTO_OFICIAL
-                                              ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
-                                              : 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
-                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                                        }`}
-                                        title={leyesCat.join(', ')}
-                                      >
-                                        {primera}
-                                        {leyesCat.length > 1 ? ` +${leyesCat.length - 1}` : ''}
-                                      </span>
+                                      <>
+                                        <span
+                                          className={`px-1.5 py-0.2 rounded text-[9px] font-black border ${bloqueDef.badgeClass}`}
+                                          title={`Bloque ${resCat.bloque}: ${bloqueDef.nombre}`}
+                                        >
+                                          {resCat.bloque}
+                                        </span>
+                                        <span
+                                          className="px-1.5 py-0.2 rounded text-[9px] font-bold truncate max-w-[140px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                                          title={resCat.leyesCanonicas.map((c: string) => mapaLeyesActivo[c]?.nombre || c).join(' · ')}
+                                        >
+                                          {etiquetaLey}
+                                          {resCat.leyesCanonicas.length > 1 ? ` +${resCat.leyesCanonicas.length - 1}` : ''}
+                                        </span>
+                                        {temaDef && (
+                                          <span
+                                            className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800"
+                                            title={`${temaDef.ambito} T${temaDef.numero}: ${temaDef.titulo}`}
+                                          >
+                                            T{temaDef.numero}
+                                          </span>
+                                        )}
+                                      </>
                                     );
                                   })()}
                                   <button
                                     type="button"
                                     onClick={() => setExamenEditandoLeyesHistorial(item)}
                                     className="text-[9px] text-indigo-600 dark:text-indigo-400 hover:underline font-bold inline-flex items-center gap-0.5 cursor-pointer"
-                                    title="Catalogar este examen como Test oficial, Supuesto oficial, leyes BOE o temas de informática"
+                                    title="Catalogar esta prueba por Bloque, Tema y Ley (o autodetectar)"
                                   >
                                     <i className="fa-solid fa-tags text-[8px]"></i>
                                     <span>Catalogar</span>
@@ -3627,14 +3787,21 @@ export default function App() {
                             <span>
                               {item.preguntas.length} preguntas {totalRes > 0 && `(${totalOrd}+${totalRes} res)`}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setExamenEditandoLeyesHistorial(item)}
-                              className="text-[9.5px] text-indigo-600 dark:text-indigo-400 hover:underline font-bold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <i className="fa-solid fa-tags text-[8.5px]"></i>
-                              <span>Catalogar ({obtenerLeyesNormalizadasDeExamen(item)[0] || 'C1'})</span>
-                            </button>
+                            {(() => {
+                              const resCat = obtenerCatalogacionResuelta(item);
+                              const leyNombre = mapaLeyesActivo[resCat.leyPrincipal]?.nombreCorto || resCat.leyPrincipal;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setExamenEditandoLeyesHistorial(item)}
+                                  className="text-[9.5px] text-indigo-600 dark:text-indigo-400 hover:underline font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Catalogar por Bloque, Tema y Ley (o autodetectar)"
+                                >
+                                  <i className="fa-solid fa-tags text-[8.5px]"></i>
+                                  <span>{resCat.bloque} · {leyNombre}</span>
+                                </button>
+                              );
+                            })()}
                           </div>
 
                           {item.resultado ? (
@@ -3753,8 +3920,21 @@ export default function App() {
             onCargarExamen={iniciarExamenDesdeOtraSeccion}
             onIrAGenerador={() => setTabActiva('importar_json')}
             onFiltrarHistorialPorTematica={(catId) => {
-              setFiltroTematicaHistorial(catId);
-              setFiltroLeyHistorial('todas');
+              const mapaCat: Record<string, { bloque: 'todos' | BloqueCatalogoId; ley: 'todas' | CodigoLeyCanonica }> = {
+                constitucion_estado: { bloque: 'B1', ley: 'todas' },
+                procedimiento_lpac: { bloque: 'B3', ley: 'LPAC' },
+                regimen_lrjsp: { bloque: 'B3', ley: 'LRJSP' },
+                funcion_publica_trebep: { bloque: 'B4', ley: 'todas' },
+                contratos_lcsp: { bloque: 'B3', ley: 'LCSP' },
+                presupuesto_lgp: { bloque: 'B5', ley: 'todas' },
+                transparencia_lopd_igualdad: { bloque: 'B2', ley: 'todas' },
+                madrid_cam: { bloque: 'CAM', ley: 'todas' },
+                informatica_ofimatica: { bloque: 'B6', ley: 'todas' },
+              };
+              const destino = mapaCat[catId] || { bloque: 'todos', ley: 'todas' };
+              setFiltroBloqueHistorial(destino.bloque);
+              setFiltroLeyHistorial(destino.ley);
+              setFiltroTemaHistorial('todos');
               setTabActiva('historial');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -4064,18 +4244,17 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE CATALOGACIÓN DE EXAMEN DESDE HISTORIAL */}
+      {/* MODAL UNIFICADO DE CATALOGACIÓN (BLOQUE / TEMA / LEY + AUTODETECTAR) DESDE HISTORIAL */}
       {examenEditandoLeyesHistorial && (
-        <SelectorLeyesEInformaticaModal
-          isOpen={!!examenEditandoLeyesHistorial}
-          onClose={() => setExamenEditandoLeyesHistorial(null)}
-          seleccionadasIniciales={obtenerLeyesNormalizadasDeExamen(examenEditandoLeyesHistorial)}
-          onGuardar={(nuevasLeyes) => {
-            handleCambiarLeyesExamen(examenEditandoLeyesHistorial.id, nuevasLeyes);
+        <CatalogacionDosNivelesModal
+          examen={examenEditandoLeyesHistorial}
+          legislacionPersonalizada={legislacionPersonalizada}
+          temasPersonalizados={temasPersonalizados}
+          onCerrar={() => setExamenEditandoLeyesHistorial(null)}
+          onGuardar={(examenActualizado) => {
+            handleActualizarCatalogacionExamen(examenActualizado);
             setExamenEditandoLeyesHistorial(null);
           }}
-          tituloModal={`Catalogar Prueba: ${examenEditandoLeyesHistorial.titulo}`}
-          subtituloModal="Catalógala como Test oficial o Supuesto oficial (para aislarla de búsquedas por leyes), o asigna sus leyes BOE y temas de informática"
         />
       )}
 
