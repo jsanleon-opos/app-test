@@ -1303,6 +1303,161 @@ export function eliminarReservasYConvertirATodasOrdinarias(examen: ExamenComplet
 }
 
 /**
+ * Clona profundamente una pregunta de examen sin compartir referencias en memoria
+ * con el examen original, preservando íntegros todos sus campos.
+ */
+function clonarPreguntaProfundo(pregunta: PreguntaExamen): PreguntaExamen {
+  return {
+    ...pregunta,
+    opciones: Array.isArray(pregunta.opciones)
+      ? pregunta.opciones.map((opc) => ({ ...opc }))
+      : [],
+    justificacionLegal: pregunta.justificacionLegal
+      ? { ...pregunta.justificacionLegal }
+      : {
+          norma: 'Normativa Oficial BOE',
+          articulo: 'Precepto aplicable',
+          codigoBOE: 'BOE-A',
+          urlBOE: 'https://www.boe.es',
+          fundamento: 'Conforme a la normativa legal vigente publicada en el BOE (www.boe.es).',
+        },
+    leyesRelacionadas: Array.isArray(pregunta.leyesRelacionadas)
+      ? [...pregunta.leyesRelacionadas]
+      : undefined,
+    recursosArgumentacion: Array.isArray(pregunta.recursosArgumentacion)
+      ? pregunta.recursosArgumentacion.map((r) => ({ ...r }))
+      : undefined,
+  };
+}
+
+/**
+ * Unifica dos supuestos prácticos en un nuevo registro independiente sin modificar
+ * los supuestos originales:
+ * - Combina ambos contextoCaso con cabeceras de PARTE I y PARTE II y rangos dinámicos.
+ * - Ordena estrictamente: ordinarias S1 (1..N), ordinarias S2 (N+1..N+M), reservas S1 + S2 (N+M+1..).
+ * - Deduplica leyesBOEAplicadas y tematicas, y unifica ámbito y categoría.
+ */
+export function unificarDosSupuestos(
+  supuesto1: ExamenCompleto,
+  supuesto2: ExamenCompleto,
+  tituloPersonalizado?: string
+): ExamenCompleto {
+  const ord1 = (supuesto1.preguntas || []).filter((p) => !p.esReserva);
+  const res1 = (supuesto1.preguntas || []).filter((p) => p.esReserva === true);
+  const ord2 = (supuesto2.preguntas || []).filter((p) => !p.esReserva);
+  const res2 = (supuesto2.preguntas || []).filter((p) => p.esReserva === true);
+
+  const n = ord1.length;
+  const m = ord2.length;
+
+  // 1. Renumeración estricta con clonado profundo
+  const preguntasUnificadas: PreguntaExamen[] = [];
+
+  ord1.forEach((p, idx) => {
+    const clon = clonarPreguntaProfundo(p);
+    preguntasUnificadas.push({
+      ...clon,
+      id: idx + 1,
+      esReserva: false,
+      numeroReserva: undefined,
+      sustituidaPorReservaId: undefined,
+      sustituyeAPreguntaId: undefined,
+      activaEnEvaluacion: true,
+    });
+  });
+
+  ord2.forEach((p, idx) => {
+    const clon = clonarPreguntaProfundo(p);
+    preguntasUnificadas.push({
+      ...clon,
+      id: n + idx + 1,
+      esReserva: false,
+      numeroReserva: undefined,
+      sustituidaPorReservaId: undefined,
+      sustituyeAPreguntaId: undefined,
+      activaEnEvaluacion: true,
+    });
+  });
+
+  const todasReservas = [...res1, ...res2];
+  todasReservas.forEach((p, idx) => {
+    const clon = clonarPreguntaProfundo(p);
+    preguntasUnificadas.push({
+      ...clon,
+      id: n + m + idx + 1,
+      esReserva: true,
+      numeroReserva: idx + 1,
+      sustituidaPorReservaId: undefined,
+      sustituyeAPreguntaId: undefined,
+      activaEnEvaluacion: false,
+    });
+  });
+
+  // 2. Combinación estructurada del contextoCaso con rangos dinámicos
+  const rangoParte1 = n > 0 ? `Preguntas 1 a ${n}` : 'Sin preguntas ordinarias';
+  const rangoParte2 = m > 0 ? `Preguntas ${n + 1} a ${n + m}` : 'Sin preguntas ordinarias';
+  const relato1 = (supuesto1.contextoCaso || '').trim() || '(Sin relato fáctico especificado)';
+  const relato2 = (supuesto2.contextoCaso || '').trim() || '(Sin relato fáctico especificado)';
+
+  const contextoCasoUnificado =
+    `=== PARTE I (${rangoParte1}): ${supuesto1.titulo} ===\n` +
+    `${relato1}\n\n` +
+    `--------------------------------------------------\n\n` +
+    `=== PARTE II (${rangoParte2}): ${supuesto2.titulo} ===\n` +
+    `${relato2}`;
+
+  // 3. Metadatos unificados y deduplicados
+  const leyesMap = new Map<string, string>();
+  [...(supuesto1.leyesBOEAplicadas || []), ...(supuesto2.leyesBOEAplicadas || [])].forEach((ley) => {
+    const limpia = (ley || '').trim();
+    if (!limpia) return;
+    const clave = limpia.toLowerCase();
+    if (!leyesMap.has(clave)) {
+      leyesMap.set(clave, limpia);
+    }
+  });
+  const leyesBOEAplicadas = Array.from(leyesMap.values());
+
+  const tematicasUnificadas = Array.from(
+    new Set([...(supuesto1.tematicas || []), ...(supuesto2.tematicas || [])])
+  );
+
+  const ambitoFinal: ConvocatoriaAmbito =
+    supuesto1.ambito === supuesto2.ambito ? supuesto1.ambito : 'AMBOS';
+
+  const cat1: CategoriaExamen =
+    supuesto1.categoria && supuesto1.categoria.startsWith('supuesto_')
+      ? supuesto1.categoria
+      : deducirCategoriaExamen('supuesto', supuesto1.origen);
+  const cat2: CategoriaExamen =
+    supuesto2.categoria && supuesto2.categoria.startsWith('supuesto_')
+      ? supuesto2.categoria
+      : deducirCategoriaExamen('supuesto', supuesto2.origen);
+  const categoriaFinal: CategoriaExamen = cat1 === cat2 ? cat1 : 'supuesto_ia';
+
+  const tituloFinal =
+    (tituloPersonalizado || '').trim() ||
+    `Supuesto Unificado: ${supuesto1.titulo} + ${supuesto2.titulo}`;
+
+  const idUnico = `SUP-UNIF-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+  return {
+    id: idUnico,
+    titulo: tituloFinal,
+    tipo: 'supuesto',
+    categoria: categoriaFinal,
+    ambito: ambitoFinal,
+    origen: supuesto1.origen === supuesto2.origen ? supuesto1.origen : 'oficial_json',
+    fecha: new Date().toISOString().split('T')[0],
+    dificultad: supuesto1.dificultad || supuesto2.dificultad,
+    tematicas: tematicasUnificadas,
+    contextoCaso: contextoCasoUnificado,
+    leyesBOEAplicadas,
+    preguntas: preguntasUnificadas,
+  };
+}
+
+/**
  * Parsea un texto crudo que puede ser JSON puro, JSON dentro de texto,
  * o texto formateado estilo examen (1. Enunciado / A) B) C) D) Solución: X).
  * Preserva preguntas de reserva reconocidas automáticamente salvo que se fuerce su exclusión.
