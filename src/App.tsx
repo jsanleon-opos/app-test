@@ -3409,7 +3409,7 @@ export default function App() {
                                   <span>•</span>
                                   {(() => {
                                     const resCat = obtenerCatalogacionResuelta(item);
-                                    const bloqueDef = BLOQUES_CATALOGO_POR_ID[resCat.bloque];
+                                    const bloqueDef = BLOQUES_CATALOGO_POR_ID[resCat.bloque] || BLOQUES_CATALOGO_POR_ID.B3;
                                     const leyDef = mapaLeyesActivo[resCat.leyPrincipal];
                                     const temaDef = resCat.temaId ? mapaTemasActivo[resCat.temaId] : undefined;
                                     const etiquetaLey = leyDef?.nombreCorto || resCat.leyPrincipal;

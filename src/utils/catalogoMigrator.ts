@@ -284,57 +284,55 @@ export function migrarCatalogacionPregunta(
   //    e) `enunciado`
   //    f) Herencia del examen padre (`leyPrincipal`, `leyesBOEAplicadas`, `titulo`)
   //    g) Respaldo desde bloque o tematica legacy
-  const leyExplicita = normalizarCodigoLeyDesdeTexto(pregunta.ley, ambito);
-  const leyDesdeJustifNorma = normalizarCodigoLeyDesdeTexto(
-    pregunta.justificacionLegal?.norma,
-    ambito
-  );
-
-  let leyDesdeRelacionadas: CodigoLeyCanonica | null = null;
-  if (Array.isArray(pregunta.leyesRelacionadas)) {
-    for (const lr of pregunta.leyesRelacionadas) {
-      const code = normalizarCodigoLeyDesdeTexto(lr, ambito);
-      if (code && code !== 'OTRAS') {
-        leyDesdeRelacionadas = code;
-        break;
-      }
-    }
-  }
-
-  const leyDesdeFundamento = normalizarCodigoLeyDesdeTexto(
-    pregunta.justificacionLegal?.fundamento,
-    ambito
-  );
-  const leyDesdeEnunciado = normalizarCodigoLeyDesdeTexto(pregunta.enunciado, ambito);
-
-  // Herencia desde examen padre
-  const leyPadreExplicita = normalizarCodigoLeyDesdeTexto(examenPadre?.leyPrincipal, ambito);
-  let leyPadreBOE: CodigoLeyCanonica | null = null;
-  if (Array.isArray(examenPadre?.leyesBOEAplicadas)) {
-    for (const lb of examenPadre.leyesBOEAplicadas) {
-      const code = normalizarCodigoLeyDesdeTexto(lb, ambito);
-      if (code && code !== 'OTRAS') {
-        leyPadreBOE = code;
-        break;
-      }
-    }
-  }
-  const leyPadreTitulo = normalizarCodigoLeyDesdeTexto(examenPadre?.titulo, ambito);
-
   const bloqueExplicito = normalizarBloqueCatalogo(pregunta.bloque);
   const bloquePadre =
     normalizarBloqueCatalogo(examenPadre?.bloque) ||
     deducirBloqueDesdeTematicaLegacy(pregunta.tematica || examenPadre?.tematicas?.[0], ambito);
 
+  let leyDetectada: CodigoLeyCanonica | null = normalizarCodigoLeyDesdeTexto(pregunta.ley, ambito);
+
+  if (!leyDetectada) {
+    leyDetectada = normalizarCodigoLeyDesdeTexto(pregunta.justificacionLegal?.norma, ambito);
+  }
+
+  if (!leyDetectada && Array.isArray(pregunta.leyesRelacionadas)) {
+    for (const lr of pregunta.leyesRelacionadas) {
+      const code = normalizarCodigoLeyDesdeTexto(lr, ambito);
+      if (code && code !== 'OTRAS') {
+        leyDetectada = code;
+        break;
+      }
+    }
+  }
+
+  if (!leyDetectada) {
+    leyDetectada = normalizarCodigoLeyDesdeTexto(pregunta.justificacionLegal?.fundamento, ambito);
+  }
+
+  if (!leyDetectada) {
+    leyDetectada = normalizarCodigoLeyDesdeTexto(pregunta.enunciado, ambito);
+  }
+
+  if (!leyDetectada) {
+    leyDetectada = normalizarCodigoLeyDesdeTexto(examenPadre?.leyPrincipal, ambito);
+  }
+
+  if (!leyDetectada && Array.isArray(examenPadre?.leyesBOEAplicadas)) {
+    for (const lb of examenPadre.leyesBOEAplicadas) {
+      const code = normalizarCodigoLeyDesdeTexto(lb, ambito);
+      if (code && code !== 'OTRAS') {
+        leyDetectada = code;
+        break;
+      }
+    }
+  }
+
+  if (!leyDetectada) {
+    leyDetectada = normalizarCodigoLeyDesdeTexto(examenPadre?.titulo, ambito);
+  }
+
   let leyFinal: CodigoLeyCanonica =
-    leyExplicita ||
-    leyDesdeJustifNorma ||
-    leyDesdeRelacionadas ||
-    leyDesdeFundamento ||
-    leyDesdeEnunciado ||
-    leyPadreExplicita ||
-    leyPadreBOE ||
-    leyPadreTitulo ||
+    leyDetectada ||
     (bloqueExplicito ? leyPorDefectoDeBloque(bloqueExplicito) : null) ||
     (bloquePadre ? leyPorDefectoDeBloque(bloquePadre) : null) ||
     'OTRAS';
@@ -352,33 +350,35 @@ export function migrarCatalogacionPregunta(
     leyFinal = 'OTRAS';
   }
 
-  // 3. Resolver `leyesSecundarias`
+  // 3. Resolver `leyesSecundarias` (evita re-escanear texto completo si la pregunta ya fue migrada)
   const secundariasSet = new Set<CodigoLeyCanonica>();
-  if (Array.isArray(pregunta.leyesSecundarias)) {
-    pregunta.leyesSecundarias.forEach((c) => {
+  const yaTieneSecundariasMigradas = Array.isArray(pregunta.leyesSecundarias);
+  if (yaTieneSecundariasMigradas) {
+    pregunta.leyesSecundarias!.forEach((c) => {
       const norm = normalizarCodigoLeyDesdeTexto(c, ambito);
       if (norm && norm !== 'OTRAS' && norm !== leyFinal) {
         secundariasSet.add(norm);
       }
     });
-  }
-  if (Array.isArray(pregunta.leyesRelacionadas)) {
-    pregunta.leyesRelacionadas.forEach((lr) => {
-      const norm = normalizarCodigoLeyDesdeTexto(lr, ambito);
-      if (norm && norm !== 'OTRAS' && norm !== leyFinal) {
-        secundariasSet.add(norm);
+  } else {
+    if (Array.isArray(pregunta.leyesRelacionadas)) {
+      pregunta.leyesRelacionadas.forEach((lr) => {
+        const norm = normalizarCodigoLeyDesdeTexto(lr, ambito);
+        if (norm && norm !== 'OTRAS' && norm !== leyFinal) {
+          secundariasSet.add(norm);
+        }
+      });
+    }
+    const textoSecundario = [
+      pregunta.justificacionLegal?.norma || '',
+      pregunta.justificacionLegal?.fundamento || '',
+    ].join(' ');
+    detectarLeyesCanonicasEnTexto(textoSecundario, ambito).forEach((code) => {
+      if (code !== leyFinal && code !== 'OTRAS') {
+        secundariasSet.add(code);
       }
     });
   }
-  const textoSecundario = [
-    pregunta.justificacionLegal?.norma || '',
-    pregunta.justificacionLegal?.fundamento || '',
-  ].join(' ');
-  detectarLeyesCanonicasEnTexto(textoSecundario, ambito).forEach((code) => {
-    if (code !== leyFinal && code !== 'OTRAS') {
-      secundariasSet.add(code);
-    }
-  });
   const leyesSecundariasFinal = Array.from(secundariasSet).slice(0, 4);
 
   // 4. Resolver `temaId` (puede quedar `null` si no se asigna con certeza)

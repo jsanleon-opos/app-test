@@ -1069,32 +1069,46 @@ export const TEMAS_CATALOGO_POR_ID: Record<string, TemaCatalogoItem> =
   );
 
 // ============================================================================
-// REGISTRO DINÁMICO SINCRONIZADO EN VIVO CON "LEGISLACIÓN Y TEMARIO"
+// REGISTRO DINÁMICO SINCRONIZADO EN VIVO CON "LEGISLACIÓN Y TEMARIO" (CON CACHÉ O(1))
 // ============================================================================
 
 let registroLegislacionPersonalizada: NormaLegislacionItem[] = [];
 let registroTemasPersonalizados: TemaTemarioOficialItem[] = [];
 
+// Cachés en memoria del catálogo activo (invalidadas automáticamente al sincronizar cambios)
+let cacheNormasActivas: NormaLegislacionItem[] | null = null;
+let cacheTemasActivos: TemaCatalogoItem[] | null = null;
+let cacheMapaTemasActivo: Record<string, TemaCatalogoItem> | null = null;
+let cacheCatalogoLeyesActivo: LeyCatalogoDef[] | null = null;
+let cacheMapaLeyesActivo: Record<string, LeyCatalogoDef> | null = null;
+
+function invalidarCacheCatalogoActivo(): void {
+  cacheNormasActivas = null;
+  cacheTemasActivos = null;
+  cacheMapaTemasActivo = null;
+  cacheCatalogoLeyesActivo = null;
+  cacheMapaLeyesActivo = null;
+}
+
 export function sincronizarCatalogoDesdeLegislacionYTemario(
   legislacionPersonalizada: NormaLegislacionItem[] = [],
   temasPersonalizados: TemaTemarioOficialItem[] = []
 ): void {
-  registroLegislacionPersonalizada = Array.isArray(legislacionPersonalizada)
-    ? legislacionPersonalizada
-    : [];
-  registroTemasPersonalizados = Array.isArray(temasPersonalizados)
-    ? temasPersonalizados
-    : [];
+  const nuevaLegis = Array.isArray(legislacionPersonalizada) ? legislacionPersonalizada : [];
+  const nuevosTemas = Array.isArray(temasPersonalizados) ? temasPersonalizados : [];
+  if (
+    nuevaLegis === registroLegislacionPersonalizada &&
+    nuevosTemas === registroTemasPersonalizados &&
+    cacheCatalogoLeyesActivo !== null
+  ) {
+    return;
+  }
+  registroLegislacionPersonalizada = nuevaLegis;
+  registroTemasPersonalizados = nuevosTemas;
+  invalidarCacheCatalogoActivo();
 }
 
-/**
- * Devuelve todos los temas activos fusionando `TEMARIOS_OFICIALES_C1` con los temas
- * editados o añadidos por el usuario en "Legislación y Temario".
- */
-export function obtenerTemasCatalogoActivo(
-  temasPersonalizados?: TemaTemarioOficialItem[]
-): TemaCatalogoItem[] {
-  const customLista = temasPersonalizados ?? registroTemasPersonalizados;
+function construirTemasCatalogo(customLista: TemaTemarioOficialItem[]): TemaCatalogoItem[] {
   const mapa = new Map<string, TemaTemarioOficialItem>();
   for (const t of TEMARIOS_OFICIALES_C1) {
     mapa.set(t.id, t);
@@ -1119,16 +1133,43 @@ export function obtenerTemasCatalogoActivo(
   });
 }
 
+/**
+ * Devuelve todos los temas activos fusionando `TEMARIOS_OFICIALES_C1` con los temas
+ * editados o añadidos por el usuario en "Legislación y Temario".
+ */
+export function obtenerTemasCatalogoActivo(
+  temasPersonalizados?: TemaTemarioOficialItem[]
+): TemaCatalogoItem[] {
+  const usaRegistroGlobal =
+    temasPersonalizados === undefined || temasPersonalizados === registroTemasPersonalizados;
+  if (usaRegistroGlobal) {
+    if (!cacheTemasActivos) {
+      cacheTemasActivos = construirTemasCatalogo(registroTemasPersonalizados);
+    }
+    return cacheTemasActivos;
+  }
+  return construirTemasCatalogo(Array.isArray(temasPersonalizados) ? temasPersonalizados : []);
+}
+
 export function obtenerMapaTemasActivo(
   temasPersonalizados?: TemaTemarioOficialItem[]
 ): Record<string, TemaCatalogoItem> {
-  return obtenerTemasCatalogoActivo(temasPersonalizados).reduce(
+  const usaRegistroGlobal =
+    temasPersonalizados === undefined || temasPersonalizados === registroTemasPersonalizados;
+  if (usaRegistroGlobal && cacheMapaTemasActivo) {
+    return cacheMapaTemasActivo;
+  }
+  const mapa = obtenerTemasCatalogoActivo(temasPersonalizados).reduce(
     (acc, t) => {
       acc[t.id] = t;
       return acc;
     },
     {} as Record<string, TemaCatalogoItem>
   );
+  if (usaRegistroGlobal) {
+    cacheMapaTemasActivo = mapa;
+  }
+  return mapa;
 }
 
 /**
@@ -1137,7 +1178,15 @@ export function obtenerMapaTemasActivo(
 export function obtenerNormasLegislacionActivas(
   legislacionPersonalizada?: NormaLegislacionItem[]
 ): NormaLegislacionItem[] {
-  const customLista = legislacionPersonalizada ?? registroLegislacionPersonalizada;
+  const usaRegistroGlobal =
+    legislacionPersonalizada === undefined ||
+    legislacionPersonalizada === registroLegislacionPersonalizada;
+  if (usaRegistroGlobal && cacheNormasActivas) {
+    return cacheNormasActivas;
+  }
+  const customLista = Array.isArray(legislacionPersonalizada)
+    ? legislacionPersonalizada
+    : registroLegislacionPersonalizada;
   const mapa = new Map<string, NormaLegislacionItem>();
   for (const n of LEGISLACION_OFICIAL_C1_CATALOGO) {
     mapa.set(n.id, n);
@@ -1147,7 +1196,11 @@ export function obtenerNormasLegislacionActivas(
       mapa.set(nc.id, { ...nc, esPersonalizada: true });
     }
   }
-  return Array.from(mapa.values());
+  const resultado = Array.from(mapa.values());
+  if (usaRegistroGlobal) {
+    cacheNormasActivas = resultado;
+  }
+  return resultado;
 }
 
 /**
@@ -1156,11 +1209,22 @@ export function obtenerNormasLegislacionActivas(
  * 2) Todas las normas oficiales de `LEGISLACION_OFICIAL_C1_CATALOGO`
  * 3) Todas las ediciones y nuevas normas añadidas en `legislacionPersonalizada`
  * 4) Relación automática con `temasSugeridos` procedentes del Temario activo
+ *
+ * El resultado se cachea en memoria (O(1)) hasta que cambie Legislación o Temario.
  */
 export function obtenerCatalogoLeyesActivo(
   legislacionPersonalizada?: NormaLegislacionItem[],
   temasPersonalizados?: TemaTemarioOficialItem[]
 ): LeyCatalogoDef[] {
+  const usaRegistroGlobal =
+    (legislacionPersonalizada === undefined ||
+      legislacionPersonalizada === registroLegislacionPersonalizada) &&
+    (temasPersonalizados === undefined || temasPersonalizados === registroTemasPersonalizados);
+
+  if (usaRegistroGlobal && cacheCatalogoLeyesActivo) {
+    return cacheCatalogoLeyesActivo;
+  }
+
   const normasActivas = obtenerNormasLegislacionActivas(legislacionPersonalizada);
   const temasActivos = obtenerTemasCatalogoActivo(temasPersonalizados);
 
@@ -1209,24 +1273,27 @@ export function obtenerCatalogoLeyesActivo(
       )
     );
 
-    const patronesNorma: RegExp[] = [];
-    const tokensRegex = [
-      norma.sigla,
-      norma.codigoBOE,
-      ...(norma.palabrasClaveMatch || []),
-    ].filter((t): t is string => Boolean(t && t.trim().length >= 3));
+    const existente = mapaResultado.get(codigo);
+    const esEditadaUsuario = Boolean(norma.esPersonalizada);
 
-    for (const tok of tokensRegex) {
-      try {
-        patronesNorma.push(new RegExp(`\\b${escaparRegex(tok.trim())}\\b`, 'i'));
-      } catch {
-        // Ignorar patrones inválidos
+    const patronesNorma: RegExp[] = [];
+    if (!existente || esEditadaUsuario) {
+      const tokensRegex = [
+        norma.sigla,
+        norma.codigoBOE,
+        ...(norma.palabrasClaveMatch || []),
+      ].filter((t): t is string => Boolean(t && t.trim().length >= 3));
+
+      for (const tok of tokensRegex) {
+        try {
+          patronesNorma.push(new RegExp(`\\b${escaparRegex(tok.trim())}\\b`, 'i'));
+        } catch {
+          // Ignorar patrones inválidos
+        }
       }
     }
 
-    const existente = mapaResultado.get(codigo);
     if (existente) {
-      const esEditadaUsuario = Boolean(norma.esPersonalizada);
       mapaResultado.set(codigo, {
         ...existente,
         normaLegislacionId: norma.id,
@@ -1239,7 +1306,10 @@ export function obtenerCatalogoLeyesActivo(
         codigoBOE: norma.codigoBOE || existente.codigoBOE,
         urlBOE: norma.urlBOE || existente.urlBOE,
         aliases: Array.from(new Set([...existente.aliases, ...aliasesNorma])),
-        patronesRegex: [...existente.patronesRegex, ...patronesNorma],
+        patronesRegex:
+          patronesNorma.length > 0
+            ? [...existente.patronesRegex, ...patronesNorma]
+            : existente.patronesRegex,
         temasSugeridos: Array.from(
           new Set([...existente.temasSugeridos, ...temasRelacionadosNorma])
         ),
@@ -1270,20 +1340,38 @@ export function obtenerCatalogoLeyesActivo(
     mapaResultado.set('OTRAS', otrasDef);
   }
 
-  return Array.from(mapaResultado.values());
+  const resultado = Array.from(mapaResultado.values());
+  if (usaRegistroGlobal) {
+    cacheCatalogoLeyesActivo = resultado;
+  }
+  return resultado;
 }
 
 export function obtenerMapaLeyesActivo(
   legislacionPersonalizada?: NormaLegislacionItem[],
   temasPersonalizados?: TemaTemarioOficialItem[]
 ): Record<string, LeyCatalogoDef> {
-  return obtenerCatalogoLeyesActivo(legislacionPersonalizada, temasPersonalizados).reduce(
+  const usaRegistroGlobal =
+    (legislacionPersonalizada === undefined ||
+      legislacionPersonalizada === registroLegislacionPersonalizada) &&
+    (temasPersonalizados === undefined || temasPersonalizados === registroTemasPersonalizados);
+
+  if (usaRegistroGlobal && cacheMapaLeyesActivo) {
+    return cacheMapaLeyesActivo;
+  }
+
+  const mapa = obtenerCatalogoLeyesActivo(legislacionPersonalizada, temasPersonalizados).reduce(
     (acc, item) => {
       acc[item.codigo] = item;
       return acc;
     },
     {} as Record<string, LeyCatalogoDef>
   );
+
+  if (usaRegistroGlobal) {
+    cacheMapaLeyesActivo = mapa;
+  }
+  return mapa;
 }
 
 /**
