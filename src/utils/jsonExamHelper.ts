@@ -1330,131 +1330,252 @@ function clonarPreguntaProfundo(pregunta: PreguntaExamen): PreguntaExamen {
   };
 }
 
+export const LIMITES_UNIFICACION: Record<
+  TipoPrueba,
+  { maxOrdinarias: number; maxReservas: number; etiquetaPlural: string; etiquetaSingular: string }
+> = {
+  supuesto: {
+    maxOrdinarias: 20,
+    maxReservas: 5,
+    etiquetaPlural: 'supuestos',
+    etiquetaSingular: 'Supuesto práctico',
+  },
+  unitario: {
+    maxOrdinarias: 70,
+    maxReservas: 5,
+    etiquetaPlural: 'tests',
+    etiquetaSingular: 'Test',
+  },
+};
+
+export function aNumeroRomano(num: number): string {
+  const tabla: Array<[number, string]> = [
+    [10, 'X'],
+    [9, 'IX'],
+    [5, 'V'],
+    [4, 'IV'],
+    [1, 'I'],
+  ];
+  let resto = Math.max(1, Math.floor(num));
+  let res = '';
+  for (const [valor, simbolo] of tabla) {
+    while (resto >= valor) {
+      res += simbolo;
+      resto -= valor;
+    }
+  }
+  return res;
+}
+
+export function construirTituloUnificacionPorDefecto(
+  examenes: ExamenCompleto[],
+  tipo: TipoPrueba
+): string {
+  const prefijo = tipo === 'supuesto' ? 'Supuesto Unificado' : 'Test Unificado';
+  if (examenes.length === 0) return prefijo;
+  if (examenes.length === 1) return `${prefijo}: ${examenes[0].titulo}`;
+  if (examenes.length === 2) {
+    return `${prefijo}: ${examenes[0].titulo} + ${examenes[1].titulo}`;
+  }
+  return `${prefijo} (${examenes.length}): ${examenes[0].titulo} + ${examenes[1].titulo} (+${examenes.length - 2} más)`;
+}
+
+export interface OpcionesUnificarExamenes {
+  tituloPersonalizado?: string;
+  /** Si es false, se omiten todas las preguntas de reserva (las reservas son optativas). Por defecto true. */
+  incluirReservas?: boolean;
+}
+
 /**
- * Unifica dos supuestos prácticos en un nuevo registro independiente sin modificar
- * los supuestos originales:
- * - Combina ambos contextoCaso con cabeceras de PARTE I y PARTE II y rangos dinámicos.
- * - Ordena estrictamente: ordinarias S1 (1..N), ordinarias S2 (N+1..N+M), reservas S1 + S2 (N+M+1..).
+ * Unifica 2 o más exámenes del mismo tipo (supuestos o tests) en un nuevo registro
+ * independiente sin modificar los originales:
+ * - Supuestos: máximo 20 preguntas ordinarias y hasta 5 de reserva (opcionales).
+ * - Tests (tipo 'unitario'): máximo 70 preguntas ordinarias y hasta 5 de reserva (opcionales).
+ * - Ordena estrictamente: todas las ordinarias en el orden de los exámenes (1..N),
+ *   seguidas de las de reserva si se incluyen (N+1.., numeroReserva 1..R).
+ * - Para supuestos combina los relatos en contextoCaso con cabeceras PARTE I, PARTE II...
  * - Deduplica leyesBOEAplicadas y tematicas, y unifica ámbito y categoría.
+ */
+export function unificarExamenes(
+  examenes: ExamenCompleto[],
+  opciones?: OpcionesUnificarExamenes
+): ExamenCompleto {
+  if (!Array.isArray(examenes) || examenes.length < 2) {
+    throw new Error('Debes seleccionar al menos 2 exámenes para unificarlos.');
+  }
+
+  const tipo: TipoPrueba = examenes[0].tipo === 'supuesto' ? 'supuesto' : 'unitario';
+  if (examenes.some((ex) => (ex.tipo === 'supuesto' ? 'supuesto' : 'unitario') !== tipo)) {
+    throw new Error('Solo se pueden unificar exámenes del mismo tipo (todos tests o todos supuestos).');
+  }
+
+  const incluirReservas = opciones?.incluirReservas !== false;
+  const { maxOrdinarias, maxReservas, etiquetaPlural } = LIMITES_UNIFICACION[tipo];
+
+  const bloques = examenes.map((ex) => {
+    const ord = (ex.preguntas || []).filter((p) => !p.esReserva);
+    const res = (ex.preguntas || []).filter((p) => p.esReserva === true);
+    return { examen: ex, ord, res };
+  });
+
+  const totalOrdinarias = bloques.reduce((acc, b) => acc + b.ord.length, 0);
+  const totalReservas = incluirReservas
+    ? bloques.reduce((acc, b) => acc + b.res.length, 0)
+    : 0;
+
+  if (totalOrdinarias > maxOrdinarias) {
+    throw new Error(
+      `La unificación de ${etiquetaPlural} admite un máximo de ${maxOrdinarias} preguntas ordinarias (seleccionadas: ${totalOrdinarias}).`
+    );
+  }
+  if (totalReservas > maxReservas) {
+    throw new Error(
+      `La unificación admite un máximo de ${maxReservas} preguntas de reserva (seleccionadas: ${totalReservas}).`
+    );
+  }
+
+  // 1. Renumeración estricta con clonado profundo (ordinarias 1..N, luego reservas opcionales N+1..N+R)
+  const preguntasUnificadas: PreguntaExamen[] = [];
+  let cursorOrd = 0;
+
+  const rangosPorBloque: Array<{ inicio: number; fin: number; cantidad: number }> = [];
+
+  bloques.forEach((b) => {
+    const inicio = cursorOrd + 1;
+    b.ord.forEach((p) => {
+      cursorOrd += 1;
+      const clon = clonarPreguntaProfundo(p);
+      preguntasUnificadas.push({
+        ...clon,
+        id: cursorOrd,
+        esReserva: false,
+        numeroReserva: undefined,
+        sustituidaPorReservaId: undefined,
+        sustituyeAPreguntaId: undefined,
+        activaEnEvaluacion: true,
+      });
+    });
+    rangosPorBloque.push({ inicio, fin: cursorOrd, cantidad: b.ord.length });
+  });
+
+  if (incluirReservas && totalReservas > 0) {
+    let contadorReserva = 0;
+    bloques.forEach((b) => {
+      b.res.forEach((p) => {
+        contadorReserva += 1;
+        const clon = clonarPreguntaProfundo(p);
+        preguntasUnificadas.push({
+          ...clon,
+          id: totalOrdinarias + contadorReserva,
+          esReserva: true,
+          numeroReserva: contadorReserva,
+          sustituidaPorReservaId: undefined,
+          sustituyeAPreguntaId: undefined,
+          activaEnEvaluacion: false,
+        });
+      });
+    });
+  }
+
+  // 2. Combinación estructurada del contextoCaso para supuestos (y opcional si algún test lo trae)
+  let contextoCasoUnificado: string | undefined = undefined;
+  if (tipo === 'supuesto') {
+    contextoCasoUnificado = bloques
+      .map((b, idx) => {
+        const rango = rangosPorBloque[idx];
+        const rangoTexto =
+          rango.cantidad > 0
+            ? rango.inicio === rango.fin
+              ? `Pregunta ${rango.inicio}`
+              : `Preguntas ${rango.inicio} a ${rango.fin}`
+            : 'Sin preguntas ordinarias';
+        const relato = (b.examen.contextoCaso || '').trim() || '(Sin relato fáctico especificado)';
+        return `=== PARTE ${aNumeroRomano(idx + 1)} (${rangoTexto}): ${b.examen.titulo} ===\n${relato}`;
+      })
+      .join('\n\n--------------------------------------------------\n\n');
+  } else {
+    const bloquesConContexto = bloques.filter((b) => (b.examen.contextoCaso || '').trim().length > 0);
+    if (bloquesConContexto.length > 0) {
+      contextoCasoUnificado = bloquesConContexto
+        .map((b, idx) => `=== BLOQUE ${idx + 1}: ${b.examen.titulo} ===\n${(b.examen.contextoCaso || '').trim()}`)
+        .join('\n\n--------------------------------------------------\n\n');
+    }
+  }
+
+  // 3. Metadatos unificados y deduplicados
+  const leyesMap = new Map<string, string>();
+  examenes.forEach((ex) => {
+    (ex.leyesBOEAplicadas || []).forEach((ley) => {
+      const limpia = (ley || '').trim();
+      if (!limpia) return;
+      const clave = limpia.toLowerCase();
+      if (!leyesMap.has(clave)) {
+        leyesMap.set(clave, limpia);
+      }
+    });
+  });
+  const leyesBOEAplicadas = Array.from(leyesMap.values());
+
+  const tematicasUnificadas = Array.from(
+    new Set(examenes.flatMap((ex) => ex.tematicas || []))
+  );
+
+  const ambitosUnicos = new Set(examenes.map((ex) => ex.ambito));
+  const ambitoFinal: ConvocatoriaAmbito =
+    ambitosUnicos.size === 1 ? examenes[0].ambito : 'AMBOS';
+
+  const prefijoCat = tipo === 'supuesto' ? 'supuesto_' : 'test_';
+  const catsNormalizadas = examenes.map((ex) =>
+    ex.categoria && ex.categoria.startsWith(prefijoCat)
+      ? ex.categoria
+      : deducirCategoriaExamen(tipo, ex.origen)
+  );
+  const categoriasUnicas = new Set(catsNormalizadas);
+  const categoriaFinal: CategoriaExamen =
+    categoriasUnicas.size === 1
+      ? catsNormalizadas[0]
+      : tipo === 'supuesto'
+      ? 'supuesto_ia'
+      : 'test_ia';
+
+  const origenesUnicos = new Set(examenes.map((ex) => ex.origen));
+  const origenFinal = origenesUnicos.size === 1 ? examenes[0].origen : 'oficial_json';
+
+  const tituloFinal =
+    (opciones?.tituloPersonalizado || '').trim() ||
+    construirTituloUnificacionPorDefecto(examenes, tipo);
+
+  const prefijoId = tipo === 'supuesto' ? 'SUP-UNIF' : 'TEST-UNIF';
+  const idUnico = `${prefijoId}-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+  return {
+    id: idUnico,
+    titulo: tituloFinal,
+    tipo,
+    categoria: categoriaFinal,
+    ambito: ambitoFinal,
+    origen: origenFinal,
+    fecha: new Date().toISOString().split('T')[0],
+    dificultad: examenes.find((ex) => ex.dificultad)?.dificultad,
+    tematicas: tematicasUnificadas,
+    ...(contextoCasoUnificado ? { contextoCaso: contextoCasoUnificado } : {}),
+    leyesBOEAplicadas,
+    preguntas: preguntasUnificadas,
+  };
+}
+
+/**
+ * Envoltorio retrocompatible para unificar dos supuestos prácticos.
  */
 export function unificarDosSupuestos(
   supuesto1: ExamenCompleto,
   supuesto2: ExamenCompleto,
   tituloPersonalizado?: string
 ): ExamenCompleto {
-  const ord1 = (supuesto1.preguntas || []).filter((p) => !p.esReserva);
-  const res1 = (supuesto1.preguntas || []).filter((p) => p.esReserva === true);
-  const ord2 = (supuesto2.preguntas || []).filter((p) => !p.esReserva);
-  const res2 = (supuesto2.preguntas || []).filter((p) => p.esReserva === true);
-
-  const n = ord1.length;
-  const m = ord2.length;
-
-  // 1. Renumeración estricta con clonado profundo
-  const preguntasUnificadas: PreguntaExamen[] = [];
-
-  ord1.forEach((p, idx) => {
-    const clon = clonarPreguntaProfundo(p);
-    preguntasUnificadas.push({
-      ...clon,
-      id: idx + 1,
-      esReserva: false,
-      numeroReserva: undefined,
-      sustituidaPorReservaId: undefined,
-      sustituyeAPreguntaId: undefined,
-      activaEnEvaluacion: true,
-    });
+  return unificarExamenes([supuesto1, supuesto2], {
+    tituloPersonalizado,
+    incluirReservas: true,
   });
-
-  ord2.forEach((p, idx) => {
-    const clon = clonarPreguntaProfundo(p);
-    preguntasUnificadas.push({
-      ...clon,
-      id: n + idx + 1,
-      esReserva: false,
-      numeroReserva: undefined,
-      sustituidaPorReservaId: undefined,
-      sustituyeAPreguntaId: undefined,
-      activaEnEvaluacion: true,
-    });
-  });
-
-  const todasReservas = [...res1, ...res2];
-  todasReservas.forEach((p, idx) => {
-    const clon = clonarPreguntaProfundo(p);
-    preguntasUnificadas.push({
-      ...clon,
-      id: n + m + idx + 1,
-      esReserva: true,
-      numeroReserva: idx + 1,
-      sustituidaPorReservaId: undefined,
-      sustituyeAPreguntaId: undefined,
-      activaEnEvaluacion: false,
-    });
-  });
-
-  // 2. Combinación estructurada del contextoCaso con rangos dinámicos
-  const rangoParte1 = n > 0 ? `Preguntas 1 a ${n}` : 'Sin preguntas ordinarias';
-  const rangoParte2 = m > 0 ? `Preguntas ${n + 1} a ${n + m}` : 'Sin preguntas ordinarias';
-  const relato1 = (supuesto1.contextoCaso || '').trim() || '(Sin relato fáctico especificado)';
-  const relato2 = (supuesto2.contextoCaso || '').trim() || '(Sin relato fáctico especificado)';
-
-  const contextoCasoUnificado =
-    `=== PARTE I (${rangoParte1}): ${supuesto1.titulo} ===\n` +
-    `${relato1}\n\n` +
-    `--------------------------------------------------\n\n` +
-    `=== PARTE II (${rangoParte2}): ${supuesto2.titulo} ===\n` +
-    `${relato2}`;
-
-  // 3. Metadatos unificados y deduplicados
-  const leyesMap = new Map<string, string>();
-  [...(supuesto1.leyesBOEAplicadas || []), ...(supuesto2.leyesBOEAplicadas || [])].forEach((ley) => {
-    const limpia = (ley || '').trim();
-    if (!limpia) return;
-    const clave = limpia.toLowerCase();
-    if (!leyesMap.has(clave)) {
-      leyesMap.set(clave, limpia);
-    }
-  });
-  const leyesBOEAplicadas = Array.from(leyesMap.values());
-
-  const tematicasUnificadas = Array.from(
-    new Set([...(supuesto1.tematicas || []), ...(supuesto2.tematicas || [])])
-  );
-
-  const ambitoFinal: ConvocatoriaAmbito =
-    supuesto1.ambito === supuesto2.ambito ? supuesto1.ambito : 'AMBOS';
-
-  const cat1: CategoriaExamen =
-    supuesto1.categoria && supuesto1.categoria.startsWith('supuesto_')
-      ? supuesto1.categoria
-      : deducirCategoriaExamen('supuesto', supuesto1.origen);
-  const cat2: CategoriaExamen =
-    supuesto2.categoria && supuesto2.categoria.startsWith('supuesto_')
-      ? supuesto2.categoria
-      : deducirCategoriaExamen('supuesto', supuesto2.origen);
-  const categoriaFinal: CategoriaExamen = cat1 === cat2 ? cat1 : 'supuesto_ia';
-
-  const tituloFinal =
-    (tituloPersonalizado || '').trim() ||
-    `Supuesto Unificado: ${supuesto1.titulo} + ${supuesto2.titulo}`;
-
-  const idUnico = `SUP-UNIF-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-
-  return {
-    id: idUnico,
-    titulo: tituloFinal,
-    tipo: 'supuesto',
-    categoria: categoriaFinal,
-    ambito: ambitoFinal,
-    origen: supuesto1.origen === supuesto2.origen ? supuesto1.origen : 'oficial_json',
-    fecha: new Date().toISOString().split('T')[0],
-    dificultad: supuesto1.dificultad || supuesto2.dificultad,
-    tematicas: tematicasUnificadas,
-    contextoCaso: contextoCasoUnificado,
-    leyesBOEAplicadas,
-    preguntas: preguntasUnificadas,
-  };
 }
 
 /**

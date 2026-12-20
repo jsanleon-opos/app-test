@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { ExamenCompleto, CategoriaExamen, ConvocatoriaAmbito, PreguntaExamen } from '../types';
+import { ExamenCompleto, CategoriaExamen, ConvocatoriaAmbito, PreguntaExamen, TipoPrueba } from '../types';
 import { EXAMENES_PRECARGADOS_OFICIALES, PLANTILLA_JSON_EJEMPLO } from '../constants/boeData';
 import {
   parsearTextoOArchivoJSON,
@@ -19,7 +19,10 @@ import {
   validarOpcionesIncompletasExamen,
   limpiarEtiquetasCitasResiduales,
   guardarArchivoConSelectorCarpeta,
-  unificarDosSupuestos,
+  unificarExamenes,
+  LIMITES_UNIFICACION,
+  aNumeroRomano,
+  construirTituloUnificacionPorDefecto,
 } from '../utils/jsonExamHelper';
 import {
   leerArchivoTextoOGzip,
@@ -233,15 +236,18 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   const [paginaActual, setPaginaActual] = useState(1);
   const REGISTROS_POR_PAGINA = 10;
 
-  // Estados para «Unificar 2 supuestos» en el Banco de Exámenes
-  const [modoUnificarSupuestos, setModoUnificarSupuestos] = useState(false);
-  const [soloSupuestosEnUnificacion, setSoloSupuestosEnUnificacion] = useState(true);
-  const [idsSupuestosUnificar, setIdsSupuestosUnificar] = useState<string[]>([]);
-  const [modalUnificarSupuestos, setModalUnificarSupuestos] = useState<{
-    idParte1: string;
-    idParte2: string;
+  // Estados para «Unificar exámenes» (Supuestos máx. 20+5 res. | Tests máx. 70+5 res., reservas opcionales)
+  const [modoUnificar, setModoUnificar] = useState(false);
+  const [tipoUnificar, setTipoUnificar] = useState<TipoPrueba>('supuesto');
+  const [filtrarPorTipoEnUnificacion, setFiltrarPorTipoEnUnificacion] = useState(true);
+  const [incluirReservasUnificacion, setIncluirReservasUnificacion] = useState(true);
+  const [idsParaUnificar, setIdsParaUnificar] = useState<string[]>([]);
+  const [modalUnificar, setModalUnificar] = useState<{
+    idsOrdenados: string[];
+    tipo: TipoPrueba;
     titulo: string;
     tituloEditadoManualmente: boolean;
+    incluirReservas: boolean;
   } | null>(null);
 
   const procesarTextoJSON = (texto: string) => {
@@ -838,120 +844,220 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     [todosLosExamenes]
   );
 
-  const supuestosSeleccionadosObjs = useMemo(
-    () =>
-      idsSupuestosUnificar
-        .map((id) => todosLosExamenes.find((ex) => ex.id === id))
-        .filter((ex): ex is ExamenCompleto => Boolean(ex && ex.tipo === 'supuesto')),
-    [idsSupuestosUnificar, todosLosExamenes]
+  const totalTestsEnBanco = useMemo(
+    () => todosLosExamenes.filter((ex) => ex.tipo !== 'supuesto').length,
+    [todosLosExamenes]
   );
 
-  useEffect(() => {
-    if (idsSupuestosUnificar.length === 0) return;
-    const validos = idsSupuestosUnificar.filter((id) =>
-      todosLosExamenes.some((ex) => ex.id === id && ex.tipo === 'supuesto')
-    );
-    if (validos.length !== idsSupuestosUnificar.length) {
-      setIdsSupuestosUnificar(validos);
-    }
-  }, [todosLosExamenes, idsSupuestosUnificar]);
+  const puedeIniciarUnificacion = totalSupuestosEnBanco >= 2 || totalTestsEnBanco >= 2;
+  const limitesUnificacionActual = LIMITES_UNIFICACION[tipoUnificar];
 
-  const toggleModoUnificarSupuestos = () => {
-    if (modoUnificarSupuestos) {
-      setModoUnificarSupuestos(false);
-      setIdsSupuestosUnificar([]);
-      setModalUnificarSupuestos(null);
+  const examenesSeleccionadosUnificar = useMemo(
+    () =>
+      idsParaUnificar
+        .map((id) => todosLosExamenes.find((ex) => ex.id === id))
+        .filter(
+          (ex): ex is ExamenCompleto =>
+            Boolean(ex && (ex.tipo === 'supuesto' ? 'supuesto' : 'unitario') === tipoUnificar)
+        ),
+    [idsParaUnificar, todosLosExamenes, tipoUnificar]
+  );
+
+  const resumenSeleccionUnificar = useMemo(() => {
+    const totalOrd = examenesSeleccionadosUnificar.reduce(
+      (acc, ex) => acc + ex.preguntas.filter((p) => !p.esReserva).length,
+      0
+    );
+    const totalResRaw = examenesSeleccionadosUnificar.reduce(
+      (acc, ex) => acc + ex.preguntas.filter((p) => p.esReserva).length,
+      0
+    );
+    const totalResEfectivas = incluirReservasUnificacion ? totalResRaw : 0;
+    const excedeOrd = totalOrd > limitesUnificacionActual.maxOrdinarias;
+    const excedeRes = totalResEfectivas > limitesUnificacionActual.maxReservas;
+    return {
+      totalOrd,
+      totalResRaw,
+      totalResEfectivas,
+      excedeOrd,
+      excedeRes,
+      esValido: examenesSeleccionadosUnificar.length >= 2 && !excedeOrd && !excedeRes,
+    };
+  }, [examenesSeleccionadosUnificar, incluirReservasUnificacion, limitesUnificacionActual]);
+
+  useEffect(() => {
+    if (idsParaUnificar.length === 0) return;
+    const validos = idsParaUnificar.filter((id) =>
+      todosLosExamenes.some(
+        (ex) => ex.id === id && (ex.tipo === 'supuesto' ? 'supuesto' : 'unitario') === tipoUnificar
+      )
+    );
+    if (validos.length !== idsParaUnificar.length) {
+      setIdsParaUnificar(validos);
+    }
+  }, [todosLosExamenes, idsParaUnificar, tipoUnificar]);
+
+  const evaluarMotivoBloqueoUnificar = (examen: ExamenCompleto): string | null => {
+    const tipoEx: TipoPrueba = examen.tipo === 'supuesto' ? 'supuesto' : 'unitario';
+    if (tipoEx !== tipoUnificar) {
+      return `Solo puedes combinar ${limitesUnificacionActual.etiquetaPlural} en este modo.`;
+    }
+    if (idsParaUnificar.includes(examen.id)) return null;
+
+    const ordEx = examen.preguntas.filter((p) => !p.esReserva).length;
+    const resEx = examen.preguntas.filter((p) => p.esReserva).length;
+
+    if (resumenSeleccionUnificar.totalOrd + ordEx > limitesUnificacionActual.maxOrdinarias) {
+      return `Superaría el máximo de ${limitesUnificacionActual.maxOrdinarias} preguntas ordinarias (${resumenSeleccionUnificar.totalOrd} + ${ordEx} = ${resumenSeleccionUnificar.totalOrd + ordEx}).`;
+    }
+    if (
+      incluirReservasUnificacion &&
+      resumenSeleccionUnificar.totalResRaw + resEx > limitesUnificacionActual.maxReservas
+    ) {
+      return `Superaría el máximo de ${limitesUnificacionActual.maxReservas} preguntas de reserva (${resumenSeleccionUnificar.totalResRaw} + ${resEx} = ${resumenSeleccionUnificar.totalResRaw + resEx}). Puedes desmarcar «Incluir reservas» si deseas unificarlo sin reservas.`;
+    }
+    return null;
+  };
+
+  const toggleModoUnificar = () => {
+    if (modoUnificar) {
+      setModoUnificar(false);
+      setIdsParaUnificar([]);
+      setModalUnificar(null);
       return;
     }
-    setModoUnificarSupuestos(true);
-    setSoloSupuestosEnUnificacion(true);
-    setIdsSupuestosUnificar([]);
-    setModalUnificarSupuestos(null);
-    if (filtroCategoria !== 'todos' && filtroCategoria.startsWith('test_')) {
+    let tipoInicial: TipoPrueba = 'supuesto';
+    if (filtroCategoria !== 'todos') {
+      tipoInicial = filtroCategoria.startsWith('supuesto_') ? 'supuesto' : 'unitario';
+    } else if (totalSupuestosEnBanco < 2 && totalTestsEnBanco >= 2) {
+      tipoInicial = 'unitario';
+    }
+    setModoUnificar(true);
+    setTipoUnificar(tipoInicial);
+    setFiltrarPorTipoEnUnificacion(true);
+    setIncluirReservasUnificacion(true);
+    setIdsParaUnificar([]);
+    setModalUnificar(null);
+    if (
+      filtroCategoria !== 'todos' &&
+      ((tipoInicial === 'supuesto' && filtroCategoria.startsWith('test_')) ||
+        (tipoInicial === 'unitario' && filtroCategoria.startsWith('supuesto_')))
+    ) {
       setFiltroCategoria('todos');
     }
     setPaginaActual(1);
   };
 
-  const toggleSeleccionSupuestoUnificar = (examenId: string) => {
+  const cambiarTipoUnificar = (nuevoTipo: TipoPrueba) => {
+    if (nuevoTipo === tipoUnificar) return;
+    setTipoUnificar(nuevoTipo);
+    setIdsParaUnificar([]);
+    setModalUnificar(null);
+    if (
+      filtroCategoria !== 'todos' &&
+      ((nuevoTipo === 'supuesto' && filtroCategoria.startsWith('test_')) ||
+        (nuevoTipo === 'unitario' && filtroCategoria.startsWith('supuesto_')))
+    ) {
+      setFiltroCategoria('todos');
+    }
+    setPaginaActual(1);
+  };
+
+  const toggleSeleccionExamenUnificar = (examenId: string) => {
     const examen = todosLosExamenes.find((ex) => ex.id === examenId);
-    if (!examen || examen.tipo !== 'supuesto') return;
-    setIdsSupuestosUnificar((prev) => {
+    if (!examen) return;
+    const tipoEx: TipoPrueba = examen.tipo === 'supuesto' ? 'supuesto' : 'unitario';
+    if (tipoEx !== tipoUnificar) return;
+
+    setIdsParaUnificar((prev) => {
       if (prev.includes(examenId)) {
         return prev.filter((id) => id !== examenId);
       }
-      if (prev.length >= 2) {
+      if (evaluarMotivoBloqueoUnificar(examen)) {
         return prev;
       }
       return [...prev, examenId];
     });
   };
 
-  const abrirModalUnificarSupuestos = () => {
-    if (supuestosSeleccionadosObjs.length !== 2) return;
-    const [s1, s2] = supuestosSeleccionadosObjs;
-    setModalUnificarSupuestos({
-      idParte1: s1.id,
-      idParte2: s2.id,
-      titulo: `Supuesto Unificado: ${s1.titulo} + ${s2.titulo}`,
+  const abrirModalUnificar = () => {
+    if (!resumenSeleccionUnificar.esValido) return;
+    setModalUnificar({
+      idsOrdenados: examenesSeleccionadosUnificar.map((ex) => ex.id),
+      tipo: tipoUnificar,
+      titulo: construirTituloUnificacionPorDefecto(examenesSeleccionadosUnificar, tipoUnificar),
       tituloEditadoManualmente: false,
+      incluirReservas: incluirReservasUnificacion,
     });
   };
 
-  const intercambiarOrdenSupuestosModal = () => {
-    setModalUnificarSupuestos((prev) => {
+  const moverOrdenModalUnificar = (indice: number, direccion: -1 | 1) => {
+    setModalUnificar((prev) => {
       if (!prev) return prev;
-      const nuevoId1 = prev.idParte2;
-      const nuevoId2 = prev.idParte1;
-      const nuevoS1 = todosLosExamenes.find((ex) => ex.id === nuevoId1);
-      const nuevoS2 = todosLosExamenes.find((ex) => ex.id === nuevoId2);
-      const tituloActualizado =
-        !prev.tituloEditadoManualmente && nuevoS1 && nuevoS2
-          ? `Supuesto Unificado: ${nuevoS1.titulo} + ${nuevoS2.titulo}`
-          : prev.titulo;
+      const destino = indice + direccion;
+      if (destino < 0 || destino >= prev.idsOrdenados.length) return prev;
+      const nuevosIds = [...prev.idsOrdenados];
+      [nuevosIds[indice], nuevosIds[destino]] = [nuevosIds[destino], nuevosIds[indice]];
+      const nuevosObjs = nuevosIds
+        .map((id) => todosLosExamenes.find((ex) => ex.id === id))
+        .filter((ex): ex is ExamenCompleto => Boolean(ex));
+      const tituloActualizado = !prev.tituloEditadoManualmente
+        ? construirTituloUnificacionPorDefecto(nuevosObjs, prev.tipo)
+        : prev.titulo;
       return {
         ...prev,
-        idParte1: nuevoId1,
-        idParte2: nuevoId2,
+        idsOrdenados: nuevosIds,
         titulo: tituloActualizado,
       };
     });
   };
 
-  const confirmarUnificarSupuestos = () => {
-    if (!modalUnificarSupuestos) return;
-    const s1 = todosLosExamenes.find((ex) => ex.id === modalUnificarSupuestos.idParte1);
-    const s2 = todosLosExamenes.find((ex) => ex.id === modalUnificarSupuestos.idParte2);
-    if (!s1 || !s2) {
-      setErrorValidacion('No se pudieron localizar los dos supuestos seleccionados en el banco.');
-      setModalUnificarSupuestos(null);
+  const confirmarUnificarExamenes = () => {
+    if (!modalUnificar) return;
+    const examenesOrdenados = modalUnificar.idsOrdenados
+      .map((id) => todosLosExamenes.find((ex) => ex.id === id))
+      .filter((ex): ex is ExamenCompleto => Boolean(ex));
+
+    if (examenesOrdenados.length < 2) {
+      setErrorValidacion('No se pudieron localizar los exámenes seleccionados en el banco.');
+      setModalUnificar(null);
       return;
     }
 
-    const nuevoSupuesto = unificarDosSupuestos(s1, s2, modalUnificarSupuestos.titulo);
-    const totalOrd = nuevoSupuesto.preguntas.filter((p) => !p.esReserva).length;
-    const totalRes = nuevoSupuesto.preguntas.filter((p) => p.esReserva).length;
+    try {
+      const nuevoExamen = unificarExamenes(examenesOrdenados, {
+        tituloPersonalizado: modalUnificar.titulo,
+        incluirReservas: modalUnificar.incluirReservas,
+      });
+      const totalOrd = nuevoExamen.preguntas.filter((p) => !p.esReserva).length;
+      const totalRes = nuevoExamen.preguntas.filter((p) => p.esReserva).length;
+      const etiquetaTipo = modalUnificar.tipo === 'supuesto' ? 'Supuesto' : 'Test';
 
-    onExamenCargado(nuevoSupuesto);
-    setErrorValidacion(null);
-    setMensajeExito(
-      `Supuesto unificado «${nuevoSupuesto.titulo}» creado en el Banco de Exámenes (${totalOrd} preguntas ordinarias${
-        totalRes > 0 ? ` + ${totalRes} de reserva` : ''
-      }). Ambos supuestos originales permanecen intactos.`
-    );
-    setModalUnificarSupuestos(null);
-    setModoUnificarSupuestos(false);
-    setIdsSupuestosUnificar([]);
-    setPaginaActual(1);
+      onExamenCargado(nuevoExamen);
+      setErrorValidacion(null);
+      setMensajeExito(
+        `${etiquetaTipo} unificado «${nuevoExamen.titulo}» creado en el Banco de Exámenes (${totalOrd} preguntas ordinarias${
+          totalRes > 0 ? ` + ${totalRes} de reserva` : ', sin preguntas de reserva'
+        }). Todos los exámenes originales permanecen intactos.`
+      );
+      setModalUnificar(null);
+      setModoUnificar(false);
+      setIdsParaUnificar([]);
+      setPaginaActual(1);
+    } catch (err: any) {
+      setErrorValidacion(err?.message || 'No se pudieron unificar los exámenes seleccionados.');
+    }
   };
 
   // Filtrado y ordenación
   const examenesFiltradosYOrdenados = useMemo(() => {
     let lista = [...todosLosExamenes];
 
-    // 0. Modo unificar supuestos (mostrar solo supuestos si está activado el filtro rápido)
-    if (modoUnificarSupuestos && soloSupuestosEnUnificacion) {
-      lista = lista.filter((ex) => ex.tipo === 'supuesto');
+    // 0. Modo unificar exámenes (mostrar solo el tipo seleccionado si está activado el filtro rápido)
+    if (modoUnificar && filtrarPorTipoEnUnificacion) {
+      lista = lista.filter(
+        (ex) => (ex.tipo === 'supuesto' ? 'supuesto' : 'unitario') === tipoUnificar
+      );
     }
 
     // 1. Búsqueda por texto (con separación estricta entre pruebas oficiales y tests por leyes/temas)
@@ -1026,11 +1132,11 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     });
 
     return lista;
-  }, [todosLosExamenes, modoUnificarSupuestos, soloSupuestosEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, columnaOrden, direccionOrden]);
+  }, [todosLosExamenes, modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, columnaOrden, direccionOrden]);
 
   React.useEffect(() => {
     setPaginaActual(1);
-  }, [modoUnificarSupuestos, soloSupuestosEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, columnaOrden, direccionOrden]);
+  }, [modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, columnaOrden, direccionOrden]);
 
   const totalPaginas = Math.max(1, Math.ceil(examenesFiltradosYOrdenados.length / REGISTROS_POR_PAGINA));
 
@@ -1396,27 +1502,31 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
             </p>
           </div>
 
-          {/* Botón Unificar supuestos + Toggle Vista: Listado vs Tarjetas */}
+          {/* Botón Unificar exámenes + Toggle Vista: Listado vs Tarjetas */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={toggleModoUnificarSupuestos}
-              disabled={!modoUnificarSupuestos && totalSupuestosEnBanco < 2}
+              onClick={toggleModoUnificar}
+              disabled={!modoUnificar && !puedeIniciarUnificacion}
               className={`py-1.5 px-3 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 border cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                modoUnificarSupuestos
+                modoUnificar
                   ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 shadow-sm'
                   : 'bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
               }`}
               title={
-                totalSupuestosEnBanco < 2
-                  ? 'Necesitas al menos 2 supuestos prácticos en el banco para unificarlos'
-                  : modoUnificarSupuestos
-                  ? 'Salir del modo Unificar supuestos'
-                  : 'Seleccionar 2 supuestos del banco para crear un nuevo supuesto unificado'
+                !puedeIniciarUnificacion
+                  ? 'Necesitas al menos 2 supuestos o 2 tests en el banco para unificarlos'
+                  : modoUnificar
+                  ? 'Salir del modo Unificar exámenes'
+                  : 'Unificar supuestos (máx. 20 + 5 reserva) o tests (máx. 70 + 5 reserva)'
               }
             >
               <i className="fa-solid fa-code-merge text-[11px]"></i>
-              <span>{modoUnificarSupuestos ? `Unificando (${idsSupuestosUnificar.length}/2)` : 'Unificar supuestos'}</span>
+              <span>
+                {modoUnificar
+                  ? `Unificando (${examenesSeleccionadosUnificar.length})`
+                  : 'Unificar tests / supuestos'}
+              </span>
             </button>
 
             <div className="flex items-center bg-slate-100 dark:bg-slate-700/60 p-0.5 rounded-xl border border-slate-200 dark:border-slate-600">
@@ -1650,25 +1760,55 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
           </div>
         </div>
 
-        {/* BARRA DE ACCIÓN: MODO UNIFICAR 2 SUPUESTOS */}
-        {modoUnificarSupuestos && (
-          <div className="p-3.5 rounded-2xl border-2 border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/35 shadow-xs space-y-2.5">
+        {/* BARRA DE ACCIÓN: MODO UNIFICAR TESTS O SUPUESTOS */}
+        {modoUnificar && (
+          <div className="p-3.5 rounded-2xl border-2 border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/35 shadow-xs space-y-3">
+            {/* Fila 1: Selector de tipo (Supuestos 20+5 | Tests 70+5) + Acciones */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               <div className="flex items-start gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs mt-0.5">
                   <i className="fa-solid fa-code-merge text-xs"></i>
                 </div>
-                <div>
+                <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h4 className="text-xs font-black text-amber-950 dark:text-amber-100 uppercase tracking-wide">
-                      Unificar 2 supuestos prácticos
+                      Unificar {limitesUnificacionActual.etiquetaPlural}
                     </h4>
-                    <span className="px-2 py-0.5 rounded-md bg-amber-200/80 dark:bg-amber-900/70 text-amber-900 dark:text-amber-200 text-[10px] font-black font-mono">
-                      {supuestosSeleccionadosObjs.length} / 2 seleccionados
-                    </span>
+
+                    {/* Selector Tipo: Supuestos vs Tests */}
+                    <div className="inline-flex items-center bg-white/90 dark:bg-slate-900 p-0.5 rounded-lg border border-amber-300 dark:border-amber-700">
+                      <button
+                        type="button"
+                        onClick={() => cambiarTipoUnificar('supuesto')}
+                        disabled={totalSupuestosEnBanco < 2}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-black transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                          tipoUnificar === 'supuesto'
+                            ? 'bg-amber-600 text-white shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-amber-800 dark:hover:text-amber-200'
+                        }`}
+                        title="Unificar supuestos prácticos (máx. 20 preguntas + 5 de reserva opcionales)"
+                      >
+                        Supuestos (máx. 20+5) · {totalSupuestosEnBanco}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cambiarTipoUnificar('unitario')}
+                        disabled={totalTestsEnBanco < 2}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-black transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                          tipoUnificar === 'unitario'
+                            ? 'bg-indigo-600 text-white shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-indigo-800 dark:hover:text-indigo-200'
+                        }`}
+                        title="Unificar tests (máx. 70 preguntas + 5 de reserva opcionales)"
+                      >
+                        Tests (máx. 70+5) · {totalTestsEnBanco}
+                      </button>
+                    </div>
                   </div>
-                  <p className="text-[11px] text-amber-900/85 dark:text-amber-200/85 mt-0.5">
-                    Marca exactamente <strong>2 supuestos</strong> con sus casillas. Se creará un nuevo supuesto combinando textos y preguntas renumeradas; los originales permanecerán intactos.
+                  <p className="text-[11px] text-amber-900/85 dark:text-amber-200/85">
+                    Selecciona <strong>2 o más {limitesUnificacionActual.etiquetaPlural}</strong> hasta un máximo de{' '}
+                    <strong>{limitesUnificacionActual.maxOrdinarias} preguntas ordinarias</strong> y hasta{' '}
+                    <strong>{limitesUnificacionActual.maxReservas} de reserva</strong> (opcionales). Los originales permanecen intactos.
                   </p>
                 </div>
               </div>
@@ -1676,31 +1816,37 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
               <div className="flex items-center gap-2 flex-wrap justify-end">
                 <button
                   type="button"
-                  onClick={() => setSoloSupuestosEnUnificacion((prev) => !prev)}
+                  onClick={() => setFiltrarPorTipoEnUnificacion((prev) => !prev)}
                   className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
-                    soloSupuestosEnUnificacion
+                    filtrarPorTipoEnUnificacion
                       ? 'bg-white dark:bg-slate-800 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                   }`}
-                  title="Alternar entre ver solo supuestos prácticos o todo el banco"
+                  title="Alternar entre ver solo el tipo elegido o todo el banco"
                 >
-                  <i className={`fa-solid ${soloSupuestosEnUnificacion ? 'fa-filter' : 'fa-list'} text-[10px]`}></i>
-                  <span>{soloSupuestosEnUnificacion ? `Solo supuestos (${totalSupuestosEnBanco})` : 'Ver todo el banco'}</span>
+                  <i className={`fa-solid ${filtrarPorTipoEnUnificacion ? 'fa-filter' : 'fa-list'} text-[10px]`}></i>
+                  <span>
+                    {filtrarPorTipoEnUnificacion
+                      ? `Solo ${limitesUnificacionActual.etiquetaPlural} (${
+                          tipoUnificar === 'supuesto' ? totalSupuestosEnBanco : totalTestsEnBanco
+                        })`
+                      : 'Ver todo el banco'}
+                  </span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={abrirModalUnificarSupuestos}
-                  disabled={supuestosSeleccionadosObjs.length !== 2}
+                  onClick={abrirModalUnificar}
+                  disabled={!resumenSeleccionUnificar.esValido}
                   className="py-1.5 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-black transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <i className="fa-solid fa-wand-magic-sparkles text-[11px]"></i>
-                  <span>Crear supuesto unificado</span>
+                  <span>Crear {tipoUnificar === 'supuesto' ? 'supuesto' : 'test'} unificado</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={toggleModoUnificarSupuestos}
+                  onClick={toggleModoUnificar}
                   className="py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-bold transition-all cursor-pointer"
                 >
                   Cancelar
@@ -1708,50 +1854,94 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
               </div>
             </div>
 
-            {/* Chips de selección Parte I y Parte II */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-amber-200/80 dark:border-amber-800/60">
-              {[0, 1].map((slotIdx) => {
-                const seleccionado = supuestosSeleccionadosObjs[slotIdx];
-                const ordCount = seleccionado ? seleccionado.preguntas.filter((p) => !p.esReserva).length : 0;
-                const resCount = seleccionado ? seleccionado.preguntas.filter((p) => p.esReserva).length : 0;
-                return (
-                  <div
-                    key={slotIdx}
-                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs ${
-                      seleccionado
-                        ? 'bg-white dark:bg-slate-900 border-amber-400 dark:border-amber-600 text-slate-800 dark:text-slate-100'
-                        : 'bg-amber-100/40 dark:bg-slate-900/40 border-dashed border-amber-300 dark:border-amber-800 text-amber-800/70 dark:text-amber-300/70'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
+            {/* Fila 2: Contadores de capacidad en vivo + Toggle reservas opcionales */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-amber-200/80 dark:border-amber-800/60">
+              <div className="flex items-center gap-2 flex-wrap font-mono text-[11px]">
+                <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-amber-950 dark:text-amber-200 font-black">
+                  {examenesSeleccionadosUnificar.length} seleccionados
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md font-bold border ${
+                    resumenSeleccionUnificar.excedeOrd
+                      ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-700'
+                      : resumenSeleccionUnificar.totalOrd === limitesUnificacionActual.maxOrdinarias
+                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Ordinarias: {resumenSeleccionUnificar.totalOrd} / {limitesUnificacionActual.maxOrdinarias}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md font-bold border ${
+                    resumenSeleccionUnificar.excedeRes
+                      ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-700'
+                      : !incluirReservasUnificacion
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                      : 'bg-white dark:bg-slate-900 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                  }`}
+                >
+                  Reserva (opcional): {resumenSeleccionUnificar.totalResEfectivas} / {limitesUnificacionActual.maxReservas}
+                  {!incluirReservasUnificacion && resumenSeleccionUnificar.totalResRaw > 0 ? ' (omitidas)' : ''}
+                </span>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-[11px] font-bold text-amber-950 dark:text-amber-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={incluirReservasUnificacion}
+                  onChange={(e) => setIncluirReservasUnificacion(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-amber-400 accent-amber-600 cursor-pointer"
+                />
+                <span>Incluir preguntas de reserva (opcional, máx. {limitesUnificacionActual.maxReservas})</span>
+              </label>
+            </div>
+
+            {resumenSeleccionUnificar.excedeRes && (
+              <div className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-[11px] font-semibold text-rose-800 dark:text-rose-200 flex items-center gap-2">
+                <i className="fa-solid fa-triangle-exclamation text-rose-600"></i>
+                <span>
+                  Los exámenes seleccionados suman {resumenSeleccionUnificar.totalResRaw} preguntas de reserva (máximo permitido: {limitesUnificacionActual.maxReservas}). Desmarca «Incluir preguntas de reserva» o quita algún examen.
+                </span>
+              </div>
+            )}
+
+            {/* Chips dinámicos de exámenes seleccionados */}
+            {examenesSeleccionadosUnificar.length > 0 ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {examenesSeleccionadosUnificar.map((sel, idx) => {
+                  const ordCount = sel.preguntas.filter((p) => !p.esReserva).length;
+                  const resCount = sel.preguntas.filter((p) => p.esReserva).length;
+                  return (
+                    <div
+                      key={sel.id}
+                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border bg-white dark:bg-slate-900 border-amber-400 dark:border-amber-600 text-slate-800 dark:text-slate-100 text-xs max-w-full sm:max-w-[320px]"
+                    >
                       <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-black uppercase shrink-0">
-                        Parte {slotIdx === 0 ? 'I' : 'II'}
+                        {tipoUnificar === 'supuesto' ? `Parte ${aNumeroRomano(idx + 1)}` : `#${idx + 1}`}
                       </span>
-                      {seleccionado ? (
-                        <div className="min-w-0">
-                          <span className="font-bold truncate block">{seleccionado.titulo}</span>
-                          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                            {ordCount} ord.{resCount > 0 ? ` + ${resCount} res.` : ''} • {seleccionado.ambito}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] italic">Selecciona el {slotIdx === 0 ? 'primer' : 'segundo'} supuesto...</span>
-                      )}
-                    </div>
-                    {seleccionado && (
+                      <div className="min-w-0">
+                        <span className="font-bold truncate block">{sel.titulo}</span>
+                        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                          {ordCount} ord.{resCount > 0 ? ` + ${resCount} res.` : ''} • {sel.ambito}
+                        </span>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => toggleSeleccionSupuestoUnificar(seleccionado.id)}
-                        className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
+                        onClick={() => toggleSeleccionExamenUnificar(sel.id)}
+                        className="text-slate-400 hover:text-rose-600 p-0.5 cursor-pointer shrink-0"
                         title="Quitar de la selección"
                       >
                         <i className="fa-solid fa-xmark text-xs"></i>
                       </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-[11px] italic text-amber-900/75 dark:text-amber-300/75 pt-0.5">
+                Marca las casillas de al menos 2 {limitesUnificacionActual.etiquetaPlural} en el listado inferior para empezar a unificarlos.
+              </div>
+            )}
           </div>
         )}
 
@@ -1869,11 +2059,15 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                       const totalRes = item.preguntas.filter((p) => p.esReserva).length;
                       const categoriaActual: CategoriaExamen = item.categoria || deducirCategoriaExamen(item.tipo, item.origen);
                       const catInfo = CATEGORIAS_EXAMEN_INFO[categoriaActual];
-                      const esSupuesto = item.tipo === 'supuesto';
-                      const posicionUnificar = idsSupuestosUnificar.indexOf(item.id);
+                      const tipoItem: TipoPrueba = item.tipo === 'supuesto' ? 'supuesto' : 'unitario';
+                      const esCompatibleUnificar = tipoItem === tipoUnificar;
+                      const posicionUnificar = idsParaUnificar.indexOf(item.id);
                       const seleccionadoParaUnificar = posicionUnificar !== -1;
-                      const bloqueoSeleccionUnificar =
-                        modoUnificarSupuestos && esSupuesto && !seleccionadoParaUnificar && idsSupuestosUnificar.length >= 2;
+                      const motivoBloqueoUnificar =
+                        modoUnificar && esCompatibleUnificar && !seleccionadoParaUnificar
+                          ? evaluarMotivoBloqueoUnificar(item)
+                          : null;
+                      const bloqueoSeleccionUnificar = Boolean(motivoBloqueoUnificar);
 
                       const intentos = (historialPruebas || []).filter(
                         (h) => h.testBaseId === item.id || h.id === item.id
@@ -1889,7 +2083,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                           className={`transition-colors group ${
                             seleccionadoParaUnificar
                               ? 'bg-amber-50/85 dark:bg-amber-950/30'
-                              : modoUnificarSupuestos && !esSupuesto
+                              : modoUnificar && !esCompatibleUnificar
                               ? 'opacity-45 bg-slate-50/40 dark:bg-slate-900/40'
                               : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/50'
                           }`}
@@ -1898,19 +2092,19 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                           <td className="py-2 px-3 overflow-hidden">
                             <div className="min-w-0">
                               <div className="flex items-start gap-1.5">
-                                {modoUnificarSupuestos && esSupuesto && (
+                                {modoUnificar && esCompatibleUnificar && (
                                   <input
                                     type="checkbox"
                                     checked={seleccionadoParaUnificar}
                                     disabled={bloqueoSeleccionUnificar}
-                                    onChange={() => toggleSeleccionSupuestoUnificar(item.id)}
-                                    aria-label={`Seleccionar supuesto ${item.titulo} para unificar`}
+                                    onChange={() => toggleSeleccionExamenUnificar(item.id)}
+                                    aria-label={`Seleccionar ${item.titulo} para unificar`}
                                     title={
-                                      bloqueoSeleccionUnificar
-                                        ? 'Ya has seleccionado 2 supuestos. Desmarca uno para elegir este.'
+                                      motivoBloqueoUnificar
+                                        ? motivoBloqueoUnificar
                                         : seleccionadoParaUnificar
-                                        ? `Quitar de Parte ${posicionUnificar === 0 ? 'I' : 'II'}`
-                                        : 'Seleccionar supuesto para unificar'
+                                        ? 'Quitar de la unificación'
+                                        : `Seleccionar para unificar (${totalOrd} ord.${totalRes > 0 ? ` + ${totalRes} res.` : ''})`
                                     }
                                     className="mt-1 h-4 w-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500 accent-amber-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                                   />
@@ -1936,7 +2130,9 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                                 </button>
                                 {seleccionadoParaUnificar && (
                                   <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-black uppercase shrink-0 mt-0.5">
-                                    Parte {posicionUnificar === 0 ? 'I' : 'II'}
+                                    {tipoUnificar === 'supuesto'
+                                      ? `Parte ${aNumeroRomano(posicionUnificar + 1)}`
+                                      : `#${posicionUnificar + 1}`}
                                   </span>
                                 )}
                                 <span
@@ -2216,11 +2412,15 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
             {examenesPaginados.map((ex) => {
               const categoriaActual: CategoriaExamen = ex.categoria || deducirCategoriaExamen(ex.tipo, ex.origen);
               const catInfo = CATEGORIAS_EXAMEN_INFO[categoriaActual];
-              const esSupuesto = ex.tipo === 'supuesto';
-              const posicionUnificar = idsSupuestosUnificar.indexOf(ex.id);
+              const tipoEx: TipoPrueba = ex.tipo === 'supuesto' ? 'supuesto' : 'unitario';
+              const esCompatibleUnificar = tipoEx === tipoUnificar;
+              const posicionUnificar = idsParaUnificar.indexOf(ex.id);
               const seleccionadoParaUnificar = posicionUnificar !== -1;
-              const bloqueoSeleccionUnificar =
-                modoUnificarSupuestos && esSupuesto && !seleccionadoParaUnificar && idsSupuestosUnificar.length >= 2;
+              const motivoBloqueoUnificar =
+                modoUnificar && esCompatibleUnificar && !seleccionadoParaUnificar
+                  ? evaluarMotivoBloqueoUnificar(ex)
+                  : null;
+              const bloqueoSeleccionUnificar = Boolean(motivoBloqueoUnificar);
 
               return (
                 <div
@@ -2228,15 +2428,16 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                   className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3 shadow-xs border-l-4 group ${
                     seleccionadoParaUnificar
                       ? 'border-amber-400 border-l-amber-500 bg-amber-50/60 dark:bg-amber-950/25 ring-2 ring-amber-400/70'
-                      : modoUnificarSupuestos && !esSupuesto
+                      : modoUnificar && !esCompatibleUnificar
                       ? 'border-slate-200/80 dark:border-slate-700/70 border-l-slate-300 bg-white dark:bg-slate-850 opacity-45'
                       : 'border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-850 hover:border-sky-400 dark:hover:border-sky-500 hover:shadow-md border-l-sky-500'
                   }`}
                 >
                   <div className="space-y-2">
-                    {/* Barra de selección para Unificar Supuestos (solo en supuestos) */}
-                    {modoUnificarSupuestos && esSupuesto && (
+                    {/* Barra de selección para Unificar Exámenes */}
+                    {modoUnificar && esCompatibleUnificar && (
                       <label
+                        title={motivoBloqueoUnificar || undefined}
                         className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors ${
                           bloqueoSeleccionUnificar
                             ? 'opacity-50 cursor-not-allowed bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
@@ -2245,23 +2446,29 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                             : 'cursor-pointer bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 hover:bg-amber-100/80'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
+                        <span className="flex items-center gap-2 min-w-0">
                           <input
                             type="checkbox"
                             checked={seleccionadoParaUnificar}
                             disabled={bloqueoSeleccionUnificar}
-                            onChange={() => toggleSeleccionSupuestoUnificar(ex.id)}
-                            className="h-4 w-4 rounded border-amber-400 text-amber-600 accent-amber-600 cursor-pointer disabled:cursor-not-allowed"
+                            onChange={() => toggleSeleccionExamenUnificar(ex.id)}
+                            className="h-4 w-4 rounded border-amber-400 text-amber-600 accent-amber-600 cursor-pointer disabled:cursor-not-allowed shrink-0"
                           />
-                          <span>
+                          <span className="truncate">
                             {seleccionadoParaUnificar
-                              ? `Seleccionado como Parte ${posicionUnificar === 0 ? 'I' : 'II'}`
+                              ? tipoUnificar === 'supuesto'
+                                ? `Seleccionado como Parte ${aNumeroRomano(posicionUnificar + 1)}`
+                                : `Seleccionado como Bloque #${posicionUnificar + 1}`
+                              : bloqueoSeleccionUnificar
+                              ? 'Excede el límite'
                               : 'Seleccionar para unificar'}
                           </span>
                         </span>
                         {seleccionadoParaUnificar && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-black uppercase">
-                            Parte {posicionUnificar === 0 ? 'I' : 'II'}
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-black uppercase shrink-0">
+                            {tipoUnificar === 'supuesto'
+                              ? `Parte ${aNumeroRomano(posicionUnificar + 1)}`
+                              : `#${posicionUnificar + 1}`}
                           </span>
                         )}
                       </label>
@@ -3741,46 +3948,63 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
         );
       })()}
 
-      {/* MODAL DE CONFIRMACIÓN: CREAR SUPUESTO UNIFICADO */}
-      {modalUnificarSupuestos && (() => {
-        const s1 = todosLosExamenes.find((ex) => ex.id === modalUnificarSupuestos.idParte1);
-        const s2 = todosLosExamenes.find((ex) => ex.id === modalUnificarSupuestos.idParte2);
-        if (!s1 || !s2) return null;
+      {/* MODAL DE CONFIRMACIÓN: CREAR EXAMEN UNIFICADO (SUPUESTO O TEST) */}
+      {modalUnificar && (() => {
+        const examenesOrdenados = modalUnificar.idsOrdenados
+          .map((id) => todosLosExamenes.find((ex) => ex.id === id))
+          .filter((ex): ex is ExamenCompleto => Boolean(ex));
+        if (examenesOrdenados.length < 2) return null;
 
-        const nOrd = s1.preguntas.filter((p) => !p.esReserva).length;
-        const r1 = s1.preguntas.filter((p) => p.esReserva).length;
-        const mOrd = s2.preguntas.filter((p) => !p.esReserva).length;
-        const r2 = s2.preguntas.filter((p) => p.esReserva).length;
-        const totalOrd = nOrd + mOrd;
-        const totalRes = r1 + r2;
-        const ambitoResultante: ConvocatoriaAmbito = s1.ambito === s2.ambito ? s1.ambito : 'AMBOS';
+        const limites = LIMITES_UNIFICACION[modalUnificar.tipo];
+        const esSupuestoModal = modalUnificar.tipo === 'supuesto';
+
+        let cursorOrd = 0;
+        const bloquesDetalle = examenesOrdenados.map((ex, idx) => {
+          const ord = ex.preguntas.filter((p) => !p.esReserva).length;
+          const res = ex.preguntas.filter((p) => p.esReserva).length;
+          const inicio = cursorOrd + 1;
+          cursorOrd += ord;
+          return { ex, idx, ord, res, inicio, fin: cursorOrd };
+        });
+
+        const totalOrd = cursorOrd;
+        const totalResRaw = bloquesDetalle.reduce((acc, b) => acc + b.res, 0);
+        const totalResEfectivas = modalUnificar.incluirReservas ? totalResRaw : 0;
+        const excedeOrd = totalOrd > limites.maxOrdinarias;
+        const excedeRes = totalResEfectivas > limites.maxReservas;
+
+        const ambitosSet = new Set(examenesOrdenados.map((ex) => ex.ambito));
+        const ambitoResultante: ConvocatoriaAmbito =
+          ambitosSet.size === 1 ? examenesOrdenados[0].ambito : 'AMBOS';
+
         const leyesUnicasCount = new Set(
-          [...(s1.leyesBOEAplicadas || []), ...(s2.leyesBOEAplicadas || [])]
+          examenesOrdenados
+            .flatMap((ex) => ex.leyesBOEAplicadas || [])
             .map((l) => (l || '').trim().toLowerCase())
             .filter(Boolean)
         ).size;
 
         return (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-xl w-full p-5 shadow-2xl space-y-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
               {/* Cabecera */}
-              <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3 shrink-0">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                     <i className="fa-solid fa-code-merge text-sm"></i>
                   </div>
                   <div>
                     <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                      Crear supuesto unificado
+                      Crear {esSupuestoModal ? 'supuesto' : 'test'} unificado ({examenesOrdenados.length} {limites.etiquetaPlural})
                     </h4>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Confirma el título y el orden de los dos supuestos antes de guardar el nuevo registro.
+                      Confirma el título, el orden y si deseas incluir preguntas de reserva antes de guardar.
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setModalUnificarSupuestos(null)}
+                  onClick={() => setModalUnificar(null)}
                   className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 cursor-pointer"
                   aria-label="Cerrar modal"
                 >
@@ -3788,129 +4012,198 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                 </button>
               </div>
 
-              {/* Input Título */}
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Título del nuevo supuesto
-                </label>
-                <input
-                  type="text"
-                  value={modalUnificarSupuestos.titulo}
-                  onChange={(e) =>
-                    setModalUnificarSupuestos((prev) =>
-                      prev
-                        ? { ...prev, titulo: e.target.value, tituloEditadoManualmente: true }
-                        : prev
-                    )
-                  }
-                  placeholder="Supuesto Unificado: ..."
-                  className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-hidden focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
-                />
-              </div>
-
-              {/* Orden Parte I / Parte II con botón Intercambiar */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    Orden de los supuestos y numeración resultante
-                  </span>
-                  <button
-                    type="button"
-                    onClick={intercambiarOrdenSupuestosModal}
-                    className="py-1 px-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-extrabold transition-all flex items-center gap-1.5 cursor-pointer"
-                    title="Intercambiar Parte I y Parte II"
-                  >
-                    <i className="fa-solid fa-arrow-right-arrow-left text-[10px]"></i>
-                    <span>Intercambiar orden (I ↔ II)</span>
-                  </button>
+              {/* Contenido desplazable */}
+              <div className="space-y-4 overflow-y-auto pr-0.5 flex-1">
+                {/* Input Título */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Título del nuevo {esSupuestoModal ? 'supuesto' : 'test'}
+                  </label>
+                  <input
+                    type="text"
+                    value={modalUnificar.titulo}
+                    onChange={(e) =>
+                      setModalUnificar((prev) =>
+                        prev
+                          ? { ...prev, titulo: e.target.value, tituloEditadoManualmente: true }
+                          : prev
+                      )
+                    }
+                    placeholder={esSupuestoModal ? 'Supuesto Unificado: ...' : 'Test Unificado: ...'}
+                    className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-hidden focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
+                  />
                 </div>
 
-                {/* Parte I */}
-                <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/25 flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[9px] font-black uppercase">
-                        Parte I
-                      </span>
-                      <span className="text-[10px] font-mono font-bold text-amber-900 dark:text-amber-300">
-                        {nOrd > 0 ? `Preguntas 1 a ${nOrd}` : 'Sin ordinarias'}
-                        {r1 > 0 ? ` • +${r1} reserva` : ''}
-                      </span>
-                    </div>
-                    <p className="text-xs font-bold text-slate-900 dark:text-white break-words">
-                      {s1.titulo}
-                    </p>
-                  </div>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-800 text-slate-600 dark:text-slate-300 shrink-0">
-                    {s1.ambito}
-                  </span>
-                </div>
-
-                {/* Parte II */}
-                <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/25 flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black uppercase">
-                        Parte II
-                      </span>
-                      <span className="text-[10px] font-mono font-bold text-indigo-900 dark:text-indigo-300">
-                        {mOrd > 0 ? `Preguntas ${nOrd + 1} a ${totalOrd}` : 'Sin ordinarias'}
-                        {r2 > 0 ? ` • +${r2} reserva` : ''}
-                      </span>
-                    </div>
-                    <p className="text-xs font-bold text-slate-900 dark:text-white break-words">
-                      {s2.titulo}
-                    </p>
-                  </div>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-slate-600 dark:text-slate-300 shrink-0">
-                    {s2.ambito}
-                  </span>
-                </div>
-              </div>
-
-              {/* Resumen de estructura y metadatos */}
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
-                <div className="flex flex-wrap items-center gap-2 font-mono">
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">
-                    {totalOrd} ordinarias (1–{totalOrd})
-                  </span>
-                  {totalRes > 0 && (
-                    <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold">
-                      {totalRes} reserva ({totalOrd + 1}–{totalOrd + totalRes} → R1{totalRes > 1 ? `..R${totalRes}` : ''})
+                {/* Lista ordenada de bloques / partes */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      Orden y numeración resultante
                     </span>
-                  )}
-                  <span className="px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">
-                    Ámbito: {ambitoResultante}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-bold">
-                    {leyesUnicasCount} leyes BOE
-                  </span>
+                    {examenesOrdenados.length === 2 && (
+                      <button
+                        type="button"
+                        onClick={() => moverOrdenModalUnificar(0, 1)}
+                        className="py-1 px-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-extrabold transition-all flex items-center gap-1.5 cursor-pointer"
+                        title="Intercambiar orden"
+                      >
+                        <i className="fa-solid fa-arrow-right-arrow-left text-[10px]"></i>
+                        <span>Intercambiar orden ({esSupuestoModal ? 'I ↔ II' : '1 ↔ 2'})</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    {bloquesDetalle.map(({ ex, idx, ord, res, inicio, fin }) => {
+                      const rangoTexto =
+                        ord > 0
+                          ? inicio === fin
+                            ? `Pregunta ${inicio}`
+                            : `Preguntas ${inicio} a ${fin}`
+                          : 'Sin ordinarias';
+                      return (
+                        <div
+                          key={ex.id}
+                          className={`p-3 rounded-xl border flex items-start justify-between gap-2.5 ${
+                            idx % 2 === 0
+                              ? 'border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/25'
+                              : 'border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/25'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-white text-[9px] font-black uppercase ${
+                                  idx % 2 === 0 ? 'bg-amber-600' : 'bg-indigo-600'
+                                }`}
+                              >
+                                {esSupuestoModal ? `Parte ${aNumeroRomano(idx + 1)}` : `Bloque ${idx + 1}`}
+                              </span>
+                              <span className="text-[10px] font-mono font-bold text-slate-700 dark:text-slate-300">
+                                {rangoTexto}
+                                {res > 0
+                                  ? modalUnificar.incluirReservas
+                                    ? ` • +${res} reserva`
+                                    : ` • (${res} reserva omitida${res > 1 ? 's' : ''})`
+                                  : ''}
+                              </span>
+                            </div>
+                            <p className="text-xs font-bold text-slate-900 dark:text-white break-words">
+                              {ex.titulo}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                              {ex.ambito}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => moverOrdenModalUnificar(idx, -1)}
+                              disabled={idx === 0}
+                              className="w-6 h-6 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
+                              title="Subir posición"
+                              aria-label="Subir posición"
+                            >
+                              <i className="fa-solid fa-chevron-up text-[9px]"></i>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moverOrdenModalUnificar(idx, 1)}
+                              disabled={idx === bloquesDetalle.length - 1}
+                              className="w-6 h-6 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
+                              title="Bajar posición"
+                              aria-label="Bajar posición"
+                            >
+                              <i className="fa-solid fa-chevron-down text-[9px]"></i>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-                <p className="flex items-start gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  <i className="fa-solid fa-shield-halved text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0"></i>
-                  <span>
-                    Los dos supuestos originales <strong>se conservan intactos</strong>. Se guardará un nuevo registro independiente en tu Banco de Exámenes y en tus copias de seguridad.
-                  </span>
-                </p>
+
+                {/* Opción de preguntas de reserva (optativas) */}
+                {totalResRaw > 0 && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/70 text-xs cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modalUnificar.incluirReservas}
+                      onChange={(e) =>
+                        setModalUnificar((prev) =>
+                          prev ? { ...prev, incluirReservas: e.target.checked } : prev
+                        )
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-amber-400 accent-amber-600 cursor-pointer shrink-0"
+                    />
+                    <div className="space-y-0.5">
+                      <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                        Incluir las {totalResRaw} preguntas de reserva encontradas (opcional, máx. {limites.maxReservas})
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                        Las preguntas de reserva son optativas: si desmarcas esta opción, el examen unificado se creará solo con las {totalOrd} preguntas ordinarias.
+                      </span>
+                    </div>
+                  </label>
+                )}
+
+                {(excedeOrd || excedeRes) && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-200">
+                    {excedeOrd
+                      ? `Se supera el máximo de ${limites.maxOrdinarias} preguntas ordinarias (${totalOrd}).`
+                      : `Se supera el máximo de ${limites.maxReservas} preguntas de reserva (${totalResEfectivas}). Desmarca «Incluir preguntas de reserva» para continuar sin reservas.`}
+                  </div>
+                )}
+
+                {/* Resumen de estructura y metadatos */}
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="flex flex-wrap items-center gap-2 font-mono">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">
+                      {totalOrd}/{limites.maxOrdinarias} ordinarias (1–{totalOrd})
+                    </span>
+                    {totalResEfectivas > 0 ? (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold">
+                        {totalResEfectivas}/{limites.maxReservas} reserva ({totalOrd + 1}–{totalOrd + totalResEfectivas} → R1{totalResEfectivas > 1 ? `..R${totalResEfectivas}` : ''})
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold">
+                        0/{limites.maxReservas} reserva (opcional)
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">
+                      Ámbito: {ambitoResultante}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-bold">
+                      {leyesUnicasCount} leyes BOE
+                    </span>
+                  </div>
+                  <p className="flex items-start gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <i className="fa-solid fa-shield-halved text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0"></i>
+                    <span>
+                      Todos los exámenes originales <strong>se conservan intactos</strong>. Se guardará un nuevo registro independiente en tu Banco de Exámenes y en tus copias de seguridad.
+                    </span>
+                  </p>
+                </div>
               </div>
 
               {/* Acciones */}
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setModalUnificarSupuestos(null)}
+                  onClick={() => setModalUnificar(null)}
                   className="py-2 px-4 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
-                  onClick={confirmarUnificarSupuestos}
-                  disabled={!modalUnificarSupuestos.titulo.trim()}
+                  onClick={confirmarUnificarExamenes}
+                  disabled={!modalUnificar.titulo.trim() || excedeOrd || excedeRes}
                   className="py-2 px-5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-black transition-all shadow-sm flex items-center gap-2 cursor-pointer"
                 >
                   <i className="fa-solid fa-code-merge"></i>
-                  <span>Crear supuesto unificado</span>
+                  <span>Crear {esSupuestoModal ? 'supuesto' : 'test'} unificado</span>
                 </button>
               </div>
             </div>
