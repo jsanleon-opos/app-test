@@ -237,8 +237,11 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   const [filtroBloqueTematico, setFiltroBloqueTematico] = useState<'todos' | CategoriaTemarioId>('todos');
   const [filtroLeyBanco, setFiltroLeyBanco] = useState<'todas' | string>('todas');
   const [soloImportantes, setSoloImportantes] = useState(false);
-  const [columnaOrden, setColumnaOrden] = useState<'titulo' | 'categoria' | 'ambito' | 'preguntas' | 'fecha'>('titulo');
-  const [direccionOrden, setDireccionOrden] = useState<'asc' | 'desc'>('asc');
+  // Filtros rápidos combinables encima de la tabla
+  const [filtroFormatoExtension, setFiltroFormatoExtension] = useState<'todos' | 'modulos_5p' | 'especificos_10p' | 'transversales_20p'>('todos');
+  const [filtroBloqueLeyRapido, setFiltroBloqueLeyRapido] = useState<'todas' | 'lpac_lrjsp' | 'lcsp' | 'trebep_rrhh' | 'lgp' | 'otras'>('todas');
+  const [columnaOrden, setColumnaOrden] = useState<'fecha' | 'peor_nota' | 'titulo' | 'categoria' | 'ambito' | 'preguntas'>('fecha');
+  const [direccionOrden, setDireccionOrden] = useState<'asc' | 'desc'>('desc');
   const [paginaActual, setPaginaActual] = useState(1);
   const REGISTROS_POR_PAGINA = 10;
 
@@ -256,8 +259,8 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     incluirReservas: boolean;
   } | null>(null);
 
-  // Trazabilidad de módulos usados (control informativo del banco + filtro rápido en unificador)
-  const [filtroUsoModulo, setFiltroUsoModulo] = useState<'todos' | 'sin_usar' | 'usados'>('todos');
+  // Trazabilidad de módulos usados (control informativo del banco + filtro rápido)
+  const [filtroUsoModulo, setFiltroUsoModulo] = useState<'todos' | 'sin_usar' | 'usados' | 'reciclables_14d'>('todos');
   const [moduloGestionUsosId, setModuloGestionUsosId] = useState<string | null>(null);
   const [editandoUsoId, setEditandoUsoId] = useState<string | null>(null);
   const [usoReferencia, setUsoReferencia] = useState('');
@@ -265,6 +268,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   const [usoAciertos, setUsoAciertos] = useState<string>('0');
   const [usoFallos, setUsoFallos] = useState<string>('0');
   const [usoBlancos, setUsoBlancos] = useState<string>('0');
+  const [usoTotalPreguntas, setUsoTotalPreguntas] = useState<string>('5');
   const [usoModoNotaDirecta, setUsoModoNotaDirecta] = useState(false);
   const [usoNotaDirecta, setUsoNotaDirecta] = useState<string>('');
   const [usoComentario, setUsoComentario] = useState('');
@@ -1069,6 +1073,169 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     }
   };
 
+  // --- Helpers visuales, clasificación rápida y trazabilidad del listado ---
+  const obtenerTotalOrdinariasExamen = (ex: ExamenCompleto): number => {
+    const ord = ex.preguntas.filter((p) => !p.esReserva).length;
+    return ord > 0 ? ord : ex.preguntas.length;
+  };
+
+  const esSupuestoTransversal = (ex: ExamenCompleto): boolean => {
+    const totalOrd = obtenerTotalOrdinariasExamen(ex);
+    return (
+      ex.id.startsWith('SUP-UNIF') ||
+      Boolean(ex.modulosOrigen && ex.modulosOrigen.length > 0) ||
+      (totalOrd >= 16 && /===\s*PARTE\b/i.test(ex.contextoCaso || ''))
+    );
+  };
+
+  const contarBloquesTransversal = (ex: ExamenCompleto): number => {
+    if (Array.isArray(ex.modulosOrigen) && ex.modulosOrigen.length > 0) {
+      return ex.modulosOrigen.length;
+    }
+    const matches = (ex.contextoCaso || '').match(/===\s*PARTE\s+[IVXLCDM\d]+/gi);
+    return matches ? matches.length : 0;
+  };
+
+  const clasificarBloqueLeyTexto = (texto: string): 'lpac_lrjsp' | 'lcsp' | 'trebep_rrhh' | 'lgp' | 'otras' => {
+    const t = (texto || '').toLowerCase();
+    if (/\b(lpac|lpacap|39\/2015|lrjsp|40\/2015|procedimiento administrativo com[uú]n|r[eé]gimen jur[ií]dico del sector p[uú]blico)\b/i.test(t)) {
+      return 'lpac_lrjsp';
+    }
+    if (/\b(lcsp|9\/2017|contratos del sector p[uú]blico|contrataci[oó]n p[uú]blica|contrato menor|licitaci[oó]n)\b/i.test(t)) {
+      return 'lcsp';
+    }
+    if (/\b(trebep|ebep|5\/2015|rd\s*364|364\/1995|rd\s*365|365\/1995|funci[oó]n p[uú]blica|rrhh|recursos humanos|situaciones administrativas|permisos|incompatibilidades|personal funcionario)\b/i.test(t)) {
+      return 'trebep_rrhh';
+    }
+    if (/\b(lgp|47\/2003|orden\s*1\/0?2\/1996|1 de febrero de 1996|ley general presupuestaria|presupuest|gasto p[uú]blico|cr[eé]ditos presupuestarios|adok|operaci[oó]n contable)\b/i.test(t)) {
+      return 'lgp';
+    }
+    return 'otras';
+  };
+
+  const coincideBloqueLeyExamen = (
+    ex: ExamenCompleto,
+    bloque: 'todas' | 'lpac_lrjsp' | 'lcsp' | 'trebep_rrhh' | 'lgp' | 'otras'
+  ): boolean => {
+    if (bloque === 'todas') return true;
+    const leyes = [
+      ...(ex.leyesBOEAplicadas || []),
+      ...obtenerLeyesNormalizadasDeExamen(ex).filter((l) => !esCatalogacionPruebaOficial(l)),
+    ];
+    const textoCombinado = `${leyes.join(' | ')} | ${ex.titulo || ''}`;
+    const detectados = new Set<'lpac_lrjsp' | 'lcsp' | 'trebep_rrhh' | 'lgp'>();
+    if (/\b(lpac|lpacap|39\/2015|lrjsp|40\/2015|procedimiento administrativo|r[eé]gimen jur[ií]dico)\b/i.test(textoCombinado)) {
+      detectados.add('lpac_lrjsp');
+    }
+    if (/\b(lcsp|9\/2017|contrat|licitaci[oó]n)\b/i.test(textoCombinado)) {
+      detectados.add('lcsp');
+    }
+    if (/\b(trebep|ebep|5\/2015|rd\s*364|364\/1995|rd\s*365|365\/1995|rrhh|funci[oó]n p[uú]blica|personal|situaciones administrativas)\b/i.test(textoCombinado)) {
+      detectados.add('trebep_rrhh');
+    }
+    if (/\b(lgp|47\/2003|orden\s*1\/0?2\/1996|1 de febrero de 1996|presupuest|gasto p[uú]blico|adok|contabilidad)\b/i.test(textoCombinado)) {
+      detectados.add('lgp');
+    }
+    if (bloque === 'otras') {
+      return detectados.size === 0;
+    }
+    return detectados.has(bloque);
+  };
+
+  const obtenerEstiloPildoraLeyBOE = (ley: string): string => {
+    const bloque = clasificarBloqueLeyTexto(ley);
+    switch (bloque) {
+      case 'lpac_lrjsp':
+        return 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800';
+      case 'lcsp':
+        return 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800';
+      case 'trebep_rrhh':
+        return 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800';
+      case 'lgp':
+        return 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800';
+      default:
+        return 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600';
+    }
+  };
+
+  const limpiarTituloVisualBanco = (titulo: string): string => {
+    const limpio = (titulo || '').replace(/^\s*SUPUESTO\s+PR[ÁA]CTICO\s*[:\-–—]?\s*/i, '').trim();
+    return limpio || titulo;
+  };
+
+  const obtenerMiniEtiquetaFormato = (ex: ExamenCompleto): { texto: string; clases: string; title: string } => {
+    const totalOrd = obtenerTotalOrdinariasExamen(ex);
+    if (esSupuestoTransversal(ex)) {
+      return {
+        texto: `${totalOrd}p`,
+        clases: 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700',
+        title: `Transversal unificado (${totalOrd} preguntas ordinarias)`,
+      };
+    }
+    if (totalOrd <= 5) {
+      return {
+        texto: `${totalOrd}p`,
+        clases: 'bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800',
+        title: `Módulo corto (${totalOrd} preguntas ordinarias)`,
+      };
+    }
+    if (totalOrd <= 15) {
+      return {
+        texto: `${totalOrd}p`,
+        clases: 'bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+        title: `Supuesto/Test específico (${totalOrd} preguntas ordinarias)`,
+      };
+    }
+    return {
+      texto: `${totalOrd}p`,
+      clases: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700',
+      title: `${totalOrd} preguntas ordinarias`,
+    };
+  };
+
+  const obtenerEtiquetaCortaCategoria = (cat: CategoriaExamen): string => {
+    switch (cat) {
+      case 'test_ia':
+        return 'IA';
+      case 'supuesto_ia':
+        return 'Aleatorio';
+      case 'test_academia':
+      case 'supuesto_academia':
+        return 'Academia';
+      case 'test_oficial':
+      case 'supuesto_oficial':
+        return 'Oficial';
+      default:
+        return 'Test';
+    }
+  };
+
+  const obtenerEtiquetaCortaAmbito = (ambito: ConvocatoriaAmbito): string => {
+    if (ambito === 'AGE') return 'AGE C1';
+    if (ambito === 'CAM') return 'CAM C1';
+    return 'Ambos';
+  };
+
+  const obtenerRatioNotaOrdenacion = (ex: ExamenCompleto): number => {
+    const ultimoUso = obtenerUltimoUsoModulo(ex);
+    const totalOrd = obtenerTotalOrdinariasExamen(ex) || 1;
+    if (ultimoUso) {
+      const denom = ultimoUso.totalPreguntas > 0 ? ultimoUso.totalPreguntas : totalOrd;
+      return ultimoUso.notaNeta / denom;
+    }
+    const intentos = (historialPruebas || []).filter((h) => h.testBaseId === ex.id || h.id === ex.id);
+    if (intentos.length > 0) {
+      const mejorPD = Math.max(...intentos.map((i) => Number(i.resultado?.puntuacionDirecta ?? 0)));
+      return mejorPD / totalOrd;
+    }
+    return Number.POSITIVE_INFINITY; // Sin nota evaluada al final
+  };
+
+  const extraerTimestampDeId = (id: string): number => {
+    const m = (id || '').match(/(\d{13})/);
+    return m ? Number(m[1]) : 0;
+  };
+
   // Filtrado y ordenación
   const examenesFiltradosYOrdenados = useMemo(() => {
     let lista = [...todosLosExamenes];
@@ -1117,40 +1284,85 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
       lista = lista.filter((ex) => Boolean(ex.importante));
     }
 
-    // 5C. Filtro de trazabilidad de uso de módulos (Todos / Sin usar / Usados)
+    // 5C. Filtro rápido de Formato / Extensión
+    if (filtroFormatoExtension !== 'todos') {
+      lista = lista.filter((ex) => {
+        const totalOrd = obtenerTotalOrdinariasExamen(ex);
+        const esTransv = ex.id.startsWith('SUP-UNIF') || totalOrd >= 16;
+        if (filtroFormatoExtension === 'transversales_20p') return esTransv;
+        if (filtroFormatoExtension === 'modulos_5p') return !esTransv && totalOrd <= 5;
+        if (filtroFormatoExtension === 'especificos_10p') return !esTransv && totalOrd >= 6 && totalOrd <= 15;
+        return true;
+      });
+    }
+
+    // 5D. Filtro rápido de Bloque / Ley (LPAC/LRJSP, LCSP, TREBEP/RRHH, LGP, Otras)
+    if (filtroBloqueLeyRapido !== 'todas') {
+      lista = lista.filter((ex) => coincideBloqueLeyExamen(ex, filtroBloqueLeyRapido));
+    }
+
+    // 5E. Filtro de trazabilidad de uso de módulos (Todos / Sin usar / Usados / Reciclables >=14d)
     if (filtroUsoModulo === 'sin_usar') {
-      lista = lista.filter((ex) => !ex.usosRegistrados || ex.usosRegistrados.length === 0);
+      lista = lista.filter(
+        (ex) => !esSupuestoTransversal(ex) && (!ex.usosRegistrados || ex.usosRegistrados.length === 0)
+      );
     } else if (filtroUsoModulo === 'usados') {
       lista = lista.filter((ex) => Boolean(ex.usosRegistrados && ex.usosRegistrados.length > 0));
+    } else if (filtroUsoModulo === 'reciclables_14d') {
+      lista = lista.filter((ex) => {
+        const ultimo = obtenerUltimoUsoModulo(ex);
+        if (!ultimo) return false;
+        const dias = calcularDiasDesdeFechaUso(ultimo.fecha);
+        return dias !== null && dias >= 14;
+      });
     }
 
     // 6. Ordenación
     lista.sort((a, b) => {
+      if (columnaOrden === 'peor_nota') {
+        const rA = obtenerRatioNotaOrdenacion(a);
+        const rB = obtenerRatioNotaOrdenacion(b);
+        if (rA !== rB) {
+          return direccionOrden === 'asc' ? rA - rB : rB - rA;
+        }
+        return (b.fecha || '').localeCompare(a.fecha || '');
+      }
+
+      if (columnaOrden === 'fecha') {
+        const fA = a.fecha || '';
+        const fB = b.fecha || '';
+        if (fA !== fB) {
+          return direccionOrden === 'desc' ? fB.localeCompare(fA) : fA.localeCompare(fB);
+        }
+        const tsA = extraerTimestampDeId(a.id);
+        const tsB = extraerTimestampDeId(b.id);
+        if (tsA !== tsB) {
+          return direccionOrden === 'desc' ? tsB - tsA : tsA - tsB;
+        }
+        return a.titulo.localeCompare(b.titulo);
+      }
+
       let valA: any = '';
       let valB: any = '';
       switch (columnaOrden) {
         case 'titulo':
-          valA = a.titulo.toLowerCase();
-          valB = b.titulo.toLowerCase();
+          valA = limpiarTituloVisualBanco(a.titulo).toLowerCase();
+          valB = limpiarTituloVisualBanco(b.titulo).toLowerCase();
           break;
         case 'categoria': {
           const catA = a.categoria || deducirCategoriaExamen(a.tipo, a.origen);
           const catB = b.categoria || deducirCategoriaExamen(b.tipo, b.origen);
-          valA = CATEGORIAS_EXAMEN_INFO[catA]?.label || '';
-          valB = CATEGORIAS_EXAMEN_INFO[catB]?.label || '';
+          valA = obtenerEtiquetaCortaCategoria(catA);
+          valB = obtenerEtiquetaCortaCategoria(catB);
           break;
         }
         case 'ambito':
           valA = a.ambito;
           valB = b.ambito;
           break;
-        case 'fecha':
-          valA = a.fecha || '';
-          valB = b.fecha || '';
-          break;
         case 'preguntas':
-          valA = a.preguntas.length;
-          valB = b.preguntas.length;
+          valA = obtenerTotalOrdinariasExamen(a);
+          valB = obtenerTotalOrdinariasExamen(b);
           break;
       }
       if (valA < valB) return direccionOrden === 'asc' ? -1 : 1;
@@ -1159,7 +1371,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     });
 
     return lista;
-  }, [todosLosExamenes, modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, filtroUsoModulo, columnaOrden, direccionOrden]);
+  }, [todosLosExamenes, historialPruebas, modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, filtroFormatoExtension, filtroBloqueLeyRapido, filtroUsoModulo, columnaOrden, direccionOrden]);
 
   const conteoUsoUnificar = useMemo(() => {
     const base =
@@ -1169,10 +1381,20 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
           )
         : todosLosExamenes;
     const usados = base.filter((ex) => Boolean(ex.usosRegistrados && ex.usosRegistrados.length > 0)).length;
+    const sinUsar = base.filter(
+      (ex) => !esSupuestoTransversal(ex) && (!ex.usosRegistrados || ex.usosRegistrados.length === 0)
+    ).length;
+    const reciclables = base.filter((ex) => {
+      const ultimo = obtenerUltimoUsoModulo(ex);
+      if (!ultimo) return false;
+      const dias = calcularDiasDesdeFechaUso(ultimo.fecha);
+      return dias !== null && dias >= 14;
+    }).length;
     return {
       todos: base.length,
-      sinUsar: base.length - usados,
+      sinUsar,
       usados,
+      reciclables,
     };
   }, [todosLosExamenes, modoUnificar, filtrarPorTipoEnUnificacion, tipoUnificar]);
 
@@ -1187,8 +1409,9 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     setUsoFecha(new Date().toISOString().split('T')[0]);
     setUsoAciertos('0');
     setUsoFallos('0');
-    const totalOrd = examenObjetivo ? examenObjetivo.preguntas.filter((p) => !p.esReserva).length : 0;
-    setUsoBlancos(String(totalOrd));
+    setUsoBlancos('0');
+    const totalOrd = examenObjetivo ? obtenerTotalOrdinariasExamen(examenObjetivo) : 5;
+    setUsoTotalPreguntas(String(totalOrd));
     setUsoModoNotaDirecta(false);
     setUsoNotaDirecta('');
     setUsoComentario('');
@@ -1199,13 +1422,15 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     resetFormularioUsoManual(examenObjetivo);
   };
 
-  const iniciarEdicionUsoManual = (uso: UsoModuloRegistrado) => {
+  const iniciarEdicionUsoManual = (uso: UsoModuloRegistrado, examenObjetivo?: ExamenCompleto | null) => {
+    const totalOrdReal = examenObjetivo ? obtenerTotalOrdinariasExamen(examenObjetivo) : 0;
     setEditandoUsoId(uso.id);
     setUsoReferencia(uso.referencia || '');
     setUsoFecha(uso.fecha || new Date().toISOString().split('T')[0]);
     setUsoAciertos(String(uso.aciertos ?? 0));
     setUsoFallos(String(uso.fallos ?? 0));
     setUsoBlancos(String(uso.blancos ?? 0));
+    setUsoTotalPreguntas(String(uso.totalPreguntas || totalOrdReal || 5));
     const notaCalculada = calcularNotaNetaModulo(uso.aciertos ?? 0, uso.fallos ?? 0);
     const difiereNota = Math.abs(notaCalculada - (uso.notaNeta ?? 0)) > 0.015;
     setUsoModoNotaDirecta(difiereNota);
@@ -1220,8 +1445,10 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     const aciertos = Math.max(0, Math.round(Number(usoAciertos) || 0));
     const fallos = Math.max(0, Math.round(Number(usoFallos) || 0));
     const blancos = Math.max(0, Math.round(Number(usoBlancos) || 0));
-    const totalOrdModulo = moduloGestionUsos.preguntas.filter((p) => !p.esReserva).length;
-    const totalPreguntas = aciertos + fallos + blancos > 0 ? aciertos + fallos + blancos : totalOrdModulo;
+    const totalOrdModulo = obtenerTotalOrdinariasExamen(moduloGestionUsos);
+    const totalIngresado = Math.round(Number(usoTotalPreguntas) || 0);
+    // Siempre priorizar el total real del módulo por defecto (nunca un valor fijo 10)
+    const totalPreguntas = totalIngresado > 0 ? totalIngresado : totalOrdModulo;
     const notaDirectaParsed = Number(String(usoNotaDirecta).replace(',', '.'));
     const notaNeta =
       usoModoNotaDirecta && Number.isFinite(notaDirectaParsed)
@@ -1232,9 +1459,14 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     const fechaLimpia = usoFecha.trim() || new Date().toISOString().split('T')[0];
     const comentarioLimpio = usoComentario.trim();
 
+    const actuales = Array.isArray(moduloGestionUsos.usosRegistrados)
+      ? moduloGestionUsos.usosRegistrados
+      : [];
+    const previo = editandoUsoId ? actuales.find((u) => u.id === editandoUsoId) : undefined;
+
     const nuevoRegistro: UsoModuloRegistrado = {
       id: editandoUsoId || `uso-manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      origen: 'manual',
+      origen: previo?.origen || 'manual',
       referencia: referenciaLimpia,
       fecha: fechaLimpia,
       aciertos,
@@ -1245,15 +1477,23 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
       ...(comentarioLimpio ? { comentario: comentarioLimpio } : {}),
     };
 
-    const actuales = Array.isArray(moduloGestionUsos.usosRegistrados)
-      ? moduloGestionUsos.usosRegistrados
-      : [];
     const actualizados = editandoUsoId
       ? actuales.map((u) => (u.id === editandoUsoId ? nuevoRegistro : u))
       : [...actuales, nuevoRegistro];
 
     onActualizarUsosModulo(moduloGestionUsos.id, actualizados);
     resetFormularioUsoManual(moduloGestionUsos);
+  };
+
+  const corregirDenominadorUsoModulo = (usoId: string, nuevoTotalPreguntas: number) => {
+    if (!moduloGestionUsos || !onActualizarUsosModulo || nuevoTotalPreguntas <= 0) return;
+    const actuales = Array.isArray(moduloGestionUsos.usosRegistrados)
+      ? moduloGestionUsos.usosRegistrados
+      : [];
+    const actualizados = actuales.map((u) =>
+      u.id === usoId ? { ...u, totalPreguntas: nuevoTotalPreguntas } : u
+    );
+    onActualizarUsosModulo(moduloGestionUsos.id, actualizados);
   };
 
   const eliminarUsoRegistradoModulo = (usoId: string) => {
@@ -1269,54 +1509,63 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
   };
 
   const renderInsigniaUsoModulo = (ex: ExamenCompleto) => {
+    // En supuestos transversales (20p / SUP-UNIF), ocultar la píldora de trazabilidad/Sin usar
+    if (esSupuestoTransversal(ex)) return null;
+
     const listaUsos = Array.isArray(ex.usosRegistrados) ? ex.usosRegistrados : [];
     const ultimo = obtenerUltimoUsoModulo(ex);
-    const esTransversalContenedor = Boolean(ex.modulosOrigen && ex.modulosOrigen.length > 0);
+    const totalOrdReal = obtenerTotalOrdinariasExamen(ex);
 
     if (ultimo) {
       const dias = calcularDiasDesdeFechaUso(ultimo.fecha);
       const etiquetaDias = dias === null ? '' : dias === 0 ? 'hoy' : `hace ${dias}d`;
+      const esReciclable = dias !== null && dias >= 14;
       const notaFmt = ultimo.notaNeta.toFixed(2).replace('.', ',');
-      const totalRef = ultimo.totalPreguntas || ex.preguntas.filter((p) => !p.esReserva).length;
+      // Usar siempre totalPreguntas del registro si coincide o es válido; si no existe, usar totalOrdReal del módulo
+      const totalRef = ultimo.totalPreguntas > 0 ? ultimo.totalPreguntas : totalOrdReal;
       const fechaCorta = formatearFechaCortaUso(ultimo.fecha);
       return (
         <button
           type="button"
           onClick={() => abrirModalUsosModulo(ex)}
-          className="px-2 py-0.2 rounded text-[9px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/70 transition-colors inline-flex items-center gap-1 cursor-pointer shadow-2xs"
-          title={`Último uso (${ultimo.origen === 'transversal' ? 'Transversal automático' : 'Manual'}): ${ultimo.referencia} · +${ultimo.aciertos}/-${ultimo.fallos}/${ultimo.blancos} bl. (${notaFmt}/${totalRef}). Clic para ver o gestionar usos.`}
+          className={`px-2 py-0.5 rounded-md text-[9.5px] font-bold border transition-all inline-flex items-center gap-1 cursor-pointer shadow-2xs hover:shadow-xs active:scale-[0.98] ${
+            esReciclable
+              ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 border-teal-300 dark:border-teal-700 hover:bg-teal-100 dark:hover:bg-teal-900/70'
+              : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/70'
+          }`}
+          title={`Clic para registrar uso o editar nota · Último (${ultimo.origen === 'transversal' ? 'Transversal' : 'Manual'}): ${ultimo.referencia} (+${ultimo.aciertos}/-${ultimo.fallos}/${ultimo.blancos} bl. → ${notaFmt}/${totalRef})`}
         >
-          <i className="fa-solid fa-bookmark text-[8px] text-amber-600 dark:text-amber-400"></i>
+          <i className={`fa-solid ${esReciclable ? 'fa-rotate' : 'fa-bookmark'} text-[8px] ${esReciclable ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}></i>
           <span>
             Usado{listaUsos.length > 1 ? ` ×${listaUsos.length}` : ''} · {notaFmt}/{totalRef} · {fechaCorta}
             {etiquetaDias ? ` · ${etiquetaDias}` : ''}
           </span>
+          <i className="fa-solid fa-pen-to-square text-[7.5px] opacity-60 ml-0.5"></i>
         </button>
       );
     }
-
-    if (esTransversalContenedor) return null;
 
     return (
       <button
         type="button"
         onClick={() => abrirModalUsosModulo(ex)}
-        className={`px-1.5 py-0.2 rounded text-[9px] font-bold border transition-colors inline-flex items-center gap-1 cursor-pointer ${
+        className={`px-2 py-0.5 rounded-md text-[9.5px] font-bold border transition-all inline-flex items-center gap-1 cursor-pointer hover:shadow-xs active:scale-[0.98] ${
           modoUnificar
-            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100'
-            : 'bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100 dark:hover:bg-emerald-900/70'
+            : 'bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-teal-50 dark:hover:bg-teal-950/50 hover:text-teal-700 dark:hover:text-teal-300 hover:border-teal-300 dark:hover:border-teal-700'
         }`}
-        title="Sin usos registrados en transversales ni manuales · Clic para registrar un uso manual"
+        title="Clic para registrar uso o editar nota"
       >
-        <i className="fa-regular fa-circle-check text-[8px]"></i>
+        <i className="fa-regular fa-circle-check text-[8.5px]"></i>
         <span>Sin usar</span>
+        <i className="fa-solid fa-plus text-[7.5px] opacity-60 ml-0.5"></i>
       </button>
     );
   };
 
   React.useEffect(() => {
     setPaginaActual(1);
-  }, [modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, filtroUsoModulo, columnaOrden, direccionOrden]);
+  }, [modoUnificar, tipoUnificar, filtrarPorTipoEnUnificacion, busqueda, filtroCategoria, filtroAmbito, filtroBloqueTematico, filtroLeyBanco, soloImportantes, filtroFormatoExtension, filtroBloqueLeyRapido, filtroUsoModulo, columnaOrden, direccionOrden]);
 
   const totalPaginas = Math.max(1, Math.ceil(examenesFiltradosYOrdenados.length / REGISTROS_POR_PAGINA));
 
@@ -1417,7 +1666,10 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     filtroAmbito !== 'todos' ||
     filtroBloqueTematico !== 'todos' ||
     filtroLeyBanco !== 'todas' ||
-    soloImportantes;
+    soloImportantes ||
+    filtroFormatoExtension !== 'todos' ||
+    filtroBloqueLeyRapido !== 'todas' ||
+    filtroUsoModulo !== 'todos';
 
   const resetearFiltros = () => {
     setBusqueda('');
@@ -1426,6 +1678,9 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
     setFiltroBloqueTematico('todos');
     setFiltroLeyBanco('todas');
     setSoloImportantes(false);
+    setFiltroFormatoExtension('todos');
+    setFiltroBloqueLeyRapido('todas');
+    setFiltroUsoModulo('todos');
   };
 
   const cambiarCategoria = (id: string, cat: CategoriaExamen) => {
@@ -1938,6 +2193,161 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
               </select>
             </div>
           </div>
+
+          {/* Fila 4: Barra compacta de filtros rápidos combinables, ordenación y contador */}
+          <div className="pt-2.5 border-t border-indigo-200/70 dark:border-slate-700/70 space-y-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              {/* 1A. Formato / Extensión */}
+              <div className="inline-flex items-center gap-1 flex-wrap">
+                <span className="text-[9.5px] font-black uppercase text-slate-400 font-mono mr-0.5">Formato:</span>
+                {(
+                  [
+                    { id: 'todos', label: 'Todos' },
+                    { id: 'modulos_5p', label: 'Módulos (5p)' },
+                    { id: 'especificos_10p', label: 'Específicos (10p)' },
+                    { id: 'transversales_20p', label: 'Transversales (20p)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setFiltroFormatoExtension(opt.id)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
+                      filtroFormatoExtension === opt.id
+                        ? opt.id === 'transversales_20p'
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                          : 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-800 dark:border-slate-100 shadow-2xs'
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* 1B. Estado de uso (trazabilidad) */}
+              <div className="inline-flex items-center gap-1 flex-wrap">
+                <span className="text-[9.5px] font-black uppercase text-slate-400 font-mono mr-0.5">Uso:</span>
+                {(
+                  [
+                    { id: 'todos', label: 'Todos' },
+                    { id: 'sin_usar', label: 'Sin usar' },
+                    { id: 'usados', label: 'Usados' },
+                    { id: 'reciclables_14d', label: 'Reciclables (≥14 días)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setFiltroUsoModulo(opt.id)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
+                      filtroUsoModulo === opt.id
+                        ? opt.id === 'sin_usar'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                          : opt.id === 'reciclables_14d'
+                          ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
+                          : opt.id === 'usados'
+                          ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                          : 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-800 dark:border-slate-100 shadow-2xs'
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* 1C. Bloque / Ley */}
+              <div className="inline-flex items-center gap-1 flex-wrap">
+                <span className="text-[9.5px] font-black uppercase text-slate-400 font-mono mr-0.5">Bloque:</span>
+                {(
+                  [
+                    { id: 'todas', label: 'Todas', active: 'bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-800 dark:border-slate-100' },
+                    { id: 'lpac_lrjsp', label: 'LPAC / LRJSP', active: 'bg-blue-600 text-white border-blue-600' },
+                    { id: 'lcsp', label: 'LCSP', active: 'bg-amber-600 text-white border-amber-600' },
+                    { id: 'trebep_rrhh', label: 'TREBEP / RRHH', active: 'bg-purple-600 text-white border-purple-600' },
+                    { id: 'lgp', label: 'LGP', active: 'bg-emerald-600 text-white border-emerald-600' },
+                    { id: 'otras', label: 'Otras', active: 'bg-slate-600 text-white border-slate-600' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setFiltroBloqueLeyRapido(opt.id)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
+                      filtroBloqueLeyRapido === opt.id
+                        ? `${opt.active} shadow-2xs`
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* 1D. Ordenación + 6. Contador de resultados y Limpiar filtros */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-0.5">
+                  <i className="fa-solid fa-arrow-down-wide-short text-[9.5px] text-indigo-500"></i>
+                  <span className="text-[9.5px] font-bold text-slate-400 uppercase font-mono">Orden:</span>
+                  <select
+                    aria-label="Ordenar listado del banco"
+                    value={
+                      columnaOrden === 'fecha'
+                        ? 'recientes'
+                        : columnaOrden === 'peor_nota'
+                        ? 'peor_nota'
+                        : columnaOrden === 'titulo'
+                        ? 'alfabetico'
+                        : 'recientes'
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === 'recientes') {
+                        setColumnaOrden('fecha');
+                        setDireccionOrden('desc');
+                      } else if (val === 'peor_nota') {
+                        setColumnaOrden('peor_nota');
+                        setDireccionOrden('asc');
+                      } else {
+                        setColumnaOrden('titulo');
+                        setDireccionOrden('asc');
+                      }
+                    }}
+                    className="bg-transparent text-[10.5px] font-bold text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer pr-1"
+                  >
+                    <option value="recientes">Más recientes</option>
+                    <option value="peor_nota">Peor nota primero</option>
+                    <option value="alfabetico">Alfabético</option>
+                  </select>
+                </div>
+
+                <span className="text-[10.5px] font-mono font-bold text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-slate-900/70 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                  Mostrando {examenesFiltradosYOrdenados.length} de {todosLosExamenes.length}{' '}
+                  {filtroCategoria.startsWith('supuesto_') ||
+                  filtroFormatoExtension !== 'todos' ||
+                  (modoUnificar && tipoUnificar === 'supuesto') ||
+                  todosLosExamenes.every((ex) => ex.tipo === 'supuesto')
+                    ? 'supuestos'
+                    : 'exámenes'}
+                </span>
+
+                {filtrosActivos && (
+                  <button
+                    type="button"
+                    onClick={resetearFiltros}
+                    className="py-0.5 px-2 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-lg text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                    title="Limpiar todos los filtros activos"
+                  >
+                    <i className="fa-solid fa-filter-circle-xmark text-[9px]"></i>
+                    <span>Limpiar filtros</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* BARRA DE ACCIÓN: MODO UNIFICAR TESTS O SUPUESTOS */}
@@ -2103,6 +2513,18 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                   >
                     Usados ({conteoUsoUnificar.usados})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroUsoModulo('reciclables_14d')}
+                    className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                      filtroUsoModulo === 'reciclables_14d'
+                        ? 'bg-teal-600 text-white shadow-2xs'
+                        : 'text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/50'
+                    }`}
+                    title="Mostrar módulos cuyo último uso tenga 14 o más días de antigüedad"
+                  >
+                    ≥14d ({conteoUsoUnificar.reciclables})
+                  </button>
                 </div>
 
                 <label className="inline-flex items-center gap-2 text-[11px] font-bold text-amber-950 dark:text-amber-200 cursor-pointer select-none">
@@ -2212,7 +2634,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                       {/* 2. Categoría */}
                       <th
                         onClick={() => toggleOrdenColumna('categoria')}
-                        className={`py-2.5 px-2 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors w-[140px] ${
+                        className={`py-2.5 px-2 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors w-[108px] ${
                           columnaOrden === 'categoria' ? 'bg-indigo-50/60 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : ''
                         }`}
                         title="Reasignar o filtrar por categoría"
@@ -2228,7 +2650,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                       {/* 3. Ámbito */}
                       <th
                         onClick={() => toggleOrdenColumna('ambito')}
-                        className={`py-2.5 px-1.5 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors w-[115px] ${
+                        className={`py-2.5 px-1.5 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors w-[94px] ${
                           columnaOrden === 'ambito' ? 'bg-indigo-50/60 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : ''
                         }`}
                         title="Reasignar o filtrar por ámbito"
@@ -2276,8 +2698,12 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
 
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-sans">
                     {examenesPaginados.map((item) => {
-                      const totalOrd = item.preguntas.filter((p) => !p.esReserva).length;
+                      const totalOrd = obtenerTotalOrdinariasExamen(item);
                       const totalRes = item.preguntas.filter((p) => p.esReserva).length;
+                      const esTransversalFila = esSupuestoTransversal(item);
+                      const numBloquesTransversal = esTransversalFila ? contarBloquesTransversal(item) : 0;
+                      const miniFormato = obtenerMiniEtiquetaFormato(item);
+                      const tituloVisual = limpiarTituloVisualBanco(item.titulo);
                       const categoriaActual: CategoriaExamen = item.categoria || deducirCategoriaExamen(item.tipo, item.origen);
                       const catInfo = CATEGORIAS_EXAMEN_INFO[categoriaActual];
                       const tipoItem: TipoPrueba = item.tipo === 'supuesto' ? 'supuesto' : 'unitario';
@@ -2306,6 +2732,8 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                               ? 'bg-amber-50/85 dark:bg-amber-950/30'
                               : modoUnificar && !esCompatibleUnificar
                               ? 'opacity-45 bg-slate-50/40 dark:bg-slate-900/40'
+                              : esTransversalFila
+                              ? 'border-l-4 border-l-indigo-500 bg-indigo-50/30 dark:bg-indigo-950/20 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/35'
                               : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/50'
                           }`}
                         >
@@ -2357,10 +2785,16 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                                   </span>
                                 )}
                                 <span
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-black shrink-0 mt-0.5 ${miniFormato.clases}`}
+                                  title={miniFormato.title}
+                                >
+                                  {miniFormato.texto}
+                                </span>
+                                <span
                                   className="font-bold text-slate-900 dark:text-white leading-snug whitespace-normal break-words text-xs block"
                                   title={item.titulo}
                                 >
-                                  {item.titulo}
+                                  {tituloVisual}
                                 </span>
                                 <button
                                   type="button"
@@ -2384,7 +2818,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                                   </span>
                                 )}
                               </div>
-                              {/* Chip de Estado / Enlace al Historial de Intentos + Editar Respuestas */}
+                              {/* Chip de Estado / Enlace al Historial de Intentos + Editar Respuestas + Píldora interactiva de uso */}
                               <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                                 {!tieneIntentos ? (
                                   <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700">
@@ -2417,32 +2851,20 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                                 </button>
 
                                 {renderInsigniaUsoModulo(item)}
-
-                                {onActualizarUsosModulo && (
-                                  <button
-                                    type="button"
-                                    onClick={() => abrirModalUsosModulo(item)}
-                                    className="px-2 py-0.2 rounded text-[9px] font-bold bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/70 transition-colors inline-flex items-center gap-1 cursor-pointer shadow-2xs"
-                                    title="Registrar uso manual o consultar historial de usos del módulo (no altera estadísticas globales)"
-                                  >
-                                    <i className="fa-solid fa-clipboard-check text-[8px] text-teal-600 dark:text-teal-400"></i>
-                                    <span>Marcar uso / Nota</span>
-                                  </button>
-                                )}
                               </div>
                             </div>
                           </td>
 
-                          {/* 2. Selector de Categoría (Etiquetado) */}
-                          <td className="py-2 px-2 whitespace-nowrap overflow-hidden">
+                          {/* 2. Selector de Categoría (Etiqueta compacta sin cortes) */}
+                          <td className="py-2 px-1.5 whitespace-nowrap overflow-hidden">
                             <div className="relative inline-block w-full">
                               <div
                                 className={`inline-flex items-center justify-between w-full gap-1 px-2 py-1 rounded-md text-[10px] font-bold border transition-all cursor-pointer shadow-2xs ${catInfo.bgBadge} ${catInfo.textBadge} ${catInfo.borderBadge}`}
-                                title="Haz clic para reasignar la categoría oficial"
+                                title={`${catInfo.label} · Haz clic para reasignar la categoría`}
                               >
-                                <span className="truncate flex items-center gap-1">
-                                  <i className={`fa-solid ${catInfo.icon} text-[9px]`}></i>
-                                  <span className="truncate">{catInfo.label}</span>
+                                <span className="flex items-center gap-1 min-w-0">
+                                  <i className={`fa-solid ${catInfo.icon} text-[9px] shrink-0`}></i>
+                                  <span>{obtenerEtiquetaCortaCategoria(categoriaActual)}</span>
                                 </span>
                                 <i className="fa-solid fa-chevron-down text-[7.5px] opacity-70 shrink-0"></i>
                               </div>
@@ -2462,20 +2884,18 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                             </div>
                           </td>
 
-                          {/* 3. Selector de Ámbito (Etiquetado) */}
+                          {/* 3. Selector de Ámbito (Etiqueta compacta sin cortes) */}
                           <td className="py-2 px-1.5 text-center whitespace-nowrap overflow-hidden">
                             <div className="relative inline-block w-full">
                               <div
                                 className={`inline-flex items-center justify-between w-full gap-1 px-1.5 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer shadow-2xs ${
                                   (AMBITOS_INFO[item.ambito] || AMBITOS_INFO['AGE']).badgeClass
                                 }`}
-                                title="Haz clic para reasignar el ámbito"
+                                title={`${(AMBITOS_INFO[item.ambito] || AMBITOS_INFO['AGE']).label} · Haz clic para reasignar el ámbito`}
                               >
-                                <span className="truncate flex items-center gap-1">
-                                  <i className={`fa-solid ${(AMBITOS_INFO[item.ambito] || AMBITOS_INFO['AGE']).icon} text-[8.5px]`}></i>
-                                  <span className="truncate">
-                                    {(AMBITOS_INFO[item.ambito] || AMBITOS_INFO['AGE']).label}
-                                  </span>
+                                <span className="flex items-center gap-1 min-w-0">
+                                  <i className={`fa-solid ${(AMBITOS_INFO[item.ambito] || AMBITOS_INFO['AGE']).icon} text-[8.5px] shrink-0`}></i>
+                                  <span>{obtenerEtiquetaCortaAmbito(item.ambito || 'AGE')}</span>
                                 </span>
                                 <i className="fa-solid fa-chevron-down text-[7px] opacity-70 shrink-0"></i>
                               </div>
@@ -2510,11 +2930,45 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                             )}
                           </td>
 
-                          {/* 5. Leyes BOE aplicadas y temario de informática (perfectamente acotado y separado) */}
+                          {/* 5. Leyes BOE aplicadas con código de color por materia y trato diferenciado a Transversales */}
                           <td className="py-2 px-3 hidden xl:table-cell overflow-hidden">
                             <div className="flex items-center justify-between gap-1.5 w-full">
                               {(() => {
-                                const leyesMostrar = obtenerLeyesNormalizadasDeExamen(item);
+                                const leyesNormalizadas = obtenerLeyesNormalizadasDeExamen(item);
+                                const leyesReales = leyesNormalizadas.filter((l) => !esCatalogacionPruebaOficial(l));
+
+                                if (esTransversalFila) {
+                                  return (
+                                    <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden flex-wrap">
+                                      <span
+                                        className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700 shrink-0"
+                                        title={`Supuesto transversal unificado${numBloquesTransversal > 0 ? ` con ${numBloquesTransversal} bloques` : ''}`}
+                                      >
+                                        <i className="fa-solid fa-layer-group mr-1 text-[8px]"></i>
+                                        Transversal{numBloquesTransversal > 0 ? ` (${numBloquesTransversal} bloques)` : ''}
+                                      </span>
+                                      {leyesReales.slice(0, 1).map((ley, idx) => (
+                                        <span
+                                          key={idx}
+                                          className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded truncate max-w-[110px] ${obtenerEstiloPildoraLeyBOE(ley)}`}
+                                          title={leyesReales.join(' · ')}
+                                        >
+                                          {ley}
+                                        </span>
+                                      ))}
+                                      {leyesReales.length > 1 && (
+                                        <span
+                                          className="text-[8.5px] font-mono text-indigo-500 dark:text-indigo-400 font-bold shrink-0"
+                                          title={leyesReales.join(' · ')}
+                                        >
+                                          +{leyesReales.length - 1}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                }
+
+                                const leyesMostrar = leyesReales.length > 0 ? leyesReales : leyesNormalizadas;
                                 return (
                                   <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
                                     {leyesMostrar.length > 0 ? (
@@ -2523,14 +2977,14 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                                         return (
                                           <span
                                             key={idx}
-                                            className={`text-[9px] font-mono px-1.5 py-0.5 rounded truncate max-w-[135px] ${
+                                            className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded truncate max-w-[140px] ${
                                               esOficial
                                                 ? ley === ETIQUETA_CATALOGACION_SUPUESTO_OFICIAL
                                                   ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 font-bold'
                                                   : 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 font-bold'
-                                                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                                                : obtenerEstiloPildoraLeyBOE(ley)
                                             }`}
-                                            title={ley}
+                                            title={leyesMostrar.join(' · ')}
                                           >
                                             {esOficial && <i className="fa-solid fa-building-columns mr-1 text-[8px]"></i>}
                                             {ley}
@@ -2541,7 +2995,10 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                                       <span className="text-[9.5px] text-slate-400 italic">Temario C1</span>
                                     )}
                                     {leyesMostrar.length > 1 && (
-                                      <span className="text-[8.5px] font-mono text-slate-400 shrink-0">
+                                      <span
+                                        className="text-[8.5px] font-mono text-slate-400 shrink-0"
+                                        title={leyesMostrar.join(' · ')}
+                                      >
                                         +{leyesMostrar.length - 1}
                                       </span>
                                     )}
@@ -2863,17 +3320,6 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                      {onActualizarUsosModulo && (
-                        <button
-                          type="button"
-                          onClick={() => abrirModalUsosModulo(ex)}
-                          className="h-7 px-2 rounded-lg text-teal-700 dark:text-teal-300 bg-teal-50/80 dark:bg-teal-950/50 hover:bg-teal-100 border border-teal-300 dark:border-teal-800 flex items-center gap-1 text-[9.5px] font-bold transition-colors cursor-pointer"
-                          title="Registrar uso manual o consultar historial de usos del módulo (no altera estadísticas globales)"
-                        >
-                          <i className="fa-solid fa-clipboard-check text-[9px] text-teal-600 dark:text-teal-400"></i>
-                          <span>Uso / Nota</span>
-                        </button>
-                      )}
                       <button
                         type="button"
                         onClick={() => abrirEditorRespuestas(ex, 'banco')}
@@ -4465,9 +4911,9 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
         );
         const aciertosNum = Math.max(0, Math.round(Number(usoAciertos) || 0));
         const fallosNum = Math.max(0, Math.round(Number(usoFallos) || 0));
-        const blancosNum = Math.max(0, Math.round(Number(usoBlancos) || 0));
-        const totalOrdModulo = moduloGestionUsos.preguntas.filter((p) => !p.esReserva).length;
-        const totalPreview = aciertosNum + fallosNum + blancosNum > 0 ? aciertosNum + fallosNum + blancosNum : totalOrdModulo;
+        const totalOrdModulo = obtenerTotalOrdinariasExamen(moduloGestionUsos);
+        const totalIngresadoNum = Math.round(Number(usoTotalPreguntas) || 0);
+        const totalPreview = totalIngresadoNum > 0 ? totalIngresadoNum : totalOrdModulo;
         const notaDirectaNum = Number(String(usoNotaDirecta).replace(',', '.'));
         const notaPreview =
           usoModoNotaDirecta && Number.isFinite(notaDirectaNum)
@@ -4485,7 +4931,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-black text-slate-900 dark:text-white leading-snug truncate">
-                      Trazabilidad de usos · {moduloGestionUsos.titulo}
+                      Trazabilidad de usos · {limpiarTituloVisualBanco(moduloGestionUsos.titulo)}
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       Control interno del banco ({totalOrdModulo} preg. ordinarias). No crea intentos ni altera estadísticas globales.
@@ -4506,14 +4952,14 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
               </div>
 
               <div className="space-y-4 overflow-y-auto pr-1 flex-1">
-                {/* Formulario de registro / edición manual */}
+                {/* Formulario de registro / edición */}
                 <form
                   onSubmit={guardarUsoManualModulo}
                   className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-black uppercase tracking-wider text-teal-700 dark:text-teal-300">
-                      {editandoUsoId ? 'Editar registro manual' : 'Registrar uso manual'}
+                      {editandoUsoId ? 'Editar registro de uso' : 'Registrar uso manual'}
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800 text-[11px] font-mono font-black text-teal-800 dark:text-teal-200">
                       Nota neta: {notaPreview.toFixed(2).replace('.', ',')} / {totalPreview}
@@ -4546,7 +4992,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <div>
                       <label className="block text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400 mb-1">
                         Aciertos
@@ -4584,6 +5030,20 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                         value={usoBlancos}
                         onChange={(e) => setUsoBlancos(e.target.value)}
                         className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400 mb-1">
+                        Total preg.
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={usoTotalPreguntas}
+                        onChange={(e) => setUsoTotalPreguntas(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-xs font-mono font-bold text-indigo-800 dark:text-indigo-200 focus:outline-none focus:border-indigo-500"
+                        title={`Denominador real del módulo: ${totalOrdModulo} preguntas ordinarias`}
                       />
                     </div>
                   </div>
@@ -4661,6 +5121,7 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                         const dias = calcularDiasDesdeFechaUso(uso.fecha);
                         const etiquetaDias = dias === null ? '' : dias === 0 ? 'hoy' : `hace ${dias}d`;
                         const esManual = uso.origen === 'manual';
+                        const denomDesajustado = uso.totalPreguntas !== totalOrdModulo && totalOrdModulo > 0;
                         return (
                           <div
                             key={uso.id}
@@ -4687,8 +5148,18 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                               </div>
                               <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono">
                                 <span className="font-black text-amber-700 dark:text-amber-300">
-                                  {uso.notaNeta.toFixed(2).replace('.', ',')} / {uso.totalPreguntas}
+                                  {uso.notaNeta.toFixed(2).replace('.', ',')} / {uso.totalPreguntas || totalOrdModulo}
                                 </span>
+                                {denomDesajustado && (
+                                  <button
+                                    type="button"
+                                    onClick={() => corregirDenominadorUsoModulo(uso.id, totalOrdModulo)}
+                                    className="px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700 hover:bg-indigo-100 text-[9.5px] font-sans font-bold cursor-pointer"
+                                    title={`Este módulo tiene ${totalOrdModulo} preguntas ordinarias. Clic para corregir el denominador de /${uso.totalPreguntas} a /${totalOrdModulo}.`}
+                                  >
+                                    Corregir a /{totalOrdModulo}
+                                  </button>
+                                )}
                                 <span className="text-slate-500 dark:text-slate-400">
                                   (+{uso.aciertos} / -{uso.fallos} / {uso.blancos} bl.)
                                 </span>
@@ -4705,12 +5176,12 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0">
-                              {esManual && (
+                              {(esManual || denomDesajustado) && (
                                 <button
                                   type="button"
-                                  onClick={() => iniciarEdicionUsoManual(uso)}
+                                  onClick={() => iniciarEdicionUsoManual(uso, moduloGestionUsos)}
                                   className="h-7 w-7 rounded-lg text-slate-500 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/50 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-[11px] cursor-pointer"
-                                  title="Editar registro manual"
+                                  title={esManual ? 'Editar registro manual' : 'Editar denominador o datos del registro'}
                                 >
                                   <i className="fa-solid fa-pen"></i>
                                 </button>
