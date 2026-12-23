@@ -26,6 +26,7 @@ import {
 } from '../utils/catalogoMigrator';
 import { CatalogacionDosNivelesModal } from './CatalogacionDosNivelesModal';
 import { GeneradorTestConfigurableModal } from './GeneradorTestConfigurableModal';
+import { resolverNormativaRevisionPregunta } from '../utils/boeUrlHelper';
 import { EXAMENES_PRECARGADOS_OFICIALES, PLANTILLA_JSON_EJEMPLO } from '../constants/boeData';
 import {
   parsearTextoOArchivoJSON,
@@ -738,17 +739,14 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
         enunciado: limpiarEtiquetasCitasResiduales(p.enunciado),
         opciones: opcionesLimpias,
       };
-      const resolucionNorma = resolverNormaYLeyesDePregunta(pLimpia, tituloFinal, etiquetasLeyRef);
-      const nuevaNorma = !esNormaGenerica(resolucionNorma.norma)
-        ? resolucionNorma.norma
-        : obtenerNormaEfectivaDePregunta(pLimpia, examenBase);
+      const resolucionNorma = resolverNormaYLeyesDePregunta(pLimpia);
+      const normResImport = resolverNormativaRevisionPregunta(pLimpia);
+      const nuevaNorma = normResImport.normaMostrar;
       const leyesPreguntaFinales =
         resolucionNorma.leyesRelacionadas.length > 0
           ? resolucionNorma.leyesRelacionadas
           : !esNormaGenerica(nuevaNorma)
           ? [nuevaNorma]
-          : etiquetasLeyRef.length === 1
-          ? etiquetasLeyRef
           : undefined;
       return {
         ...pLimpia,
@@ -760,16 +758,11 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
         temaId: pLimpia.temaId ?? (temaIdSeleccionado || null),
         leyesRelacionadas: leyesPreguntaFinales,
         justificacionLegal: {
-          ...(p.justificacionLegal || { articulo: 'Precepto aplicable', fundamento: '' }),
+          ...(p.justificacionLegal || { articulo: '', fundamento: '' }),
           norma: nuevaNorma,
-          codigoBOE:
-            resolucionNorma.codigoBOE !== 'BOE-A'
-              ? resolucionNorma.codigoBOE
-              : p.justificacionLegal?.codigoBOE || 'BOE-A',
-          urlBOE:
-            resolucionNorma.urlBOE !== 'https://www.boe.es'
-              ? resolucionNorma.urlBOE
-              : p.justificacionLegal?.urlBOE || 'https://www.boe.es',
+          articulo: normResImport.articuloMostrar || p.justificacionLegal?.articulo || '',
+          codigoBOE: normResImport.codigoBOE || '',
+          urlBOE: normResImport.urlBOE,
         },
       };
     });
@@ -4199,10 +4192,18 @@ export const OfficialJsonImporter: React.FC<OfficialJsonImporterProps> = ({
               onExamenCargado(examenActualizado);
             }
             setExamenCatalogandoDosNiveles(null);
+            const leyesTexto = (
+              examenActualizado.leyesCanonicas && examenActualizado.leyesCanonicas.length > 0
+                ? examenActualizado.leyesCanonicas
+                : [examenActualizado.leyPrincipal]
+            )
+              .filter(Boolean)
+              .map((c) => formatearEtiquetaLeyCatalogo(c))
+              .join(' + ');
             setMensajeExito(
               `Catalogación guardada en "${examenActualizado.titulo}" (${
                 examenActualizado.bloque || 'B3'
-              } · ${formatearEtiquetaLeyCatalogo(examenActualizado.leyPrincipal)}).`
+              } · ${leyesTexto}).`
             );
           }}
         />

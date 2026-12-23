@@ -40,7 +40,11 @@ import { generarBancoPreguntasBOE } from '../constants/boeQuestionsBank';
 import { SelectorLeyesEInformaticaModal } from './SelectorLeyesEInformaticaModal';
 import { ConfirmarEvaluacionModal } from './ConfirmarEvaluacionModal';
 import { GestorRecursosArgumentacionPregunta } from './GestorRecursosArgumentacionPregunta';
-import { obtenerUrlBOEParaNorma, renderizarTextoConEnlacesBOE } from '../utils/boeUrlHelper';
+import {
+  obtenerUrlBOEParaNorma,
+  renderizarTextoConEnlacesBOE,
+  resolverNormativaRevisionPregunta,
+} from '../utils/boeUrlHelper';
 import {
   obtenerNormaEfectivaDePregunta,
   esNormaGenerica,
@@ -4825,91 +4829,96 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
         >
           <div className="bg-white dark:bg-slate-800 border-2 border-indigo-500/30 dark:border-indigo-400/30 rounded-3xl max-w-[98vw] xl:max-w-[96vw] 2xl:max-w-[1720px] w-full h-[94vh] max-h-[96vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95">
             {/* Modal Header */}
-            <div className="p-3.5 sm:p-4 border-b border-slate-100 dark:border-slate-700 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex justify-between items-center shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="h-9 w-9 rounded-xl bg-indigo-600/60 border border-indigo-400/40 text-amber-300 flex items-center justify-center text-base shadow-sm shrink-0">
-                  <i className="fa-solid fa-scale-balanced"></i>
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-mono">
-                      Justificación Oficial BOE
-                    </span>
-                    {(() => {
-                      const refConvModal = obtenerReferenciaConvocatoriaOficial(
-                        preguntaValidandoBOE.pregunta,
-                        examenActivo
-                      );
-                      if (refConvModal) {
-                        return (
-                          <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-300 text-slate-950 font-mono flex items-center gap-1">
-                            <i className="fa-solid fa-landmark-flag text-slate-900"></i>
-                            <span>{formatearBadgeConvocatoriaOficial(refConvModal)}</span>
-                          </span>
-                        );
-                      }
-                      return (
-                        <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-mono flex items-center gap-1">
-                          <i className="fa-solid fa-shield-halved text-slate-900"></i>
-                          <span>Inédita: {preguntaValidandoBOE.pregunta.codigoInedita || `INED-${preguntaValidandoBOE.pregunta.id.toString(16).padStart(4, '0').toUpperCase()}`}</span>
+            {(() => {
+              const normResHeader = resolverNormativaRevisionPregunta(preguntaValidandoBOE.pregunta);
+              return (
+                <div className="p-3.5 sm:p-4 border-b border-slate-100 dark:border-slate-700 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex justify-between items-center shrink-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-9 w-9 rounded-xl bg-indigo-600/60 border border-indigo-400/40 text-amber-300 flex items-center justify-center text-base shadow-sm shrink-0">
+                      <i className="fa-solid fa-scale-balanced"></i>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-mono">
+                          Justificación Oficial BOE
                         </span>
-                      );
-                    })()}
-                    {preguntaValidandoBOE.pregunta.justificacionLegal?.codigoBOE && (
-                      <span className="text-[12.5px] font-mono px-2 py-0.5 rounded bg-indigo-900/80 text-indigo-200 border border-indigo-700/60">
-                        {preguntaValidandoBOE.pregunta.justificacionLegal.codigoBOE}
-                      </span>
-                    )}
+                        {(() => {
+                          const refConvModal = obtenerReferenciaConvocatoriaOficial(
+                            preguntaValidandoBOE.pregunta,
+                            examenActivo
+                          );
+                          if (refConvModal) {
+                            return (
+                              <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-300 text-slate-950 font-mono flex items-center gap-1">
+                                <i className="fa-solid fa-landmark-flag text-slate-900"></i>
+                                <span>{formatearBadgeConvocatoriaOficial(refConvModal)}</span>
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-mono flex items-center gap-1">
+                              <i className="fa-solid fa-shield-halved text-slate-900"></i>
+                              <span>Inédita: {preguntaValidandoBOE.pregunta.codigoInedita || `INED-${preguntaValidandoBOE.pregunta.id.toString(16).padStart(4, '0').toUpperCase()}`}</span>
+                            </span>
+                          );
+                        })()}
+                        {normResHeader.codigoBOE && (
+                          <span className="text-[12.5px] font-mono px-2 py-0.5 rounded bg-indigo-900/80 text-indigo-200 border border-indigo-700/60">
+                            {normResHeader.codigoBOE}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-[16.5px] sm:text-[18.5px] font-black text-white mt-0.5 truncate flex items-center gap-1.5">
+                        <a
+                          href={normResHeader.urlBOE}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="hover:underline hover:text-amber-300 flex items-center gap-1.5 transition-colors cursor-pointer text-white"
+                          title={
+                            normResHeader.esVerificadaBOE
+                              ? `Abrir ${normResHeader.normaMostrar} en el BOE consolidado`
+                              : `Buscar ${normResHeader.normaMostrar} en boe.es`
+                          }
+                        >
+                          <span>{normResHeader.normaMostrar}</span>
+                          <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px] text-amber-400"></i>
+                        </a>
+                        {normResHeader.articuloMostrar && (
+                          <span className="text-indigo-300 font-mono">
+                            · {normResHeader.articuloMostrar}
+                          </span>
+                        )}
+                      </h3>
+                    </div>
                   </div>
-                  <h3 className="text-[16.5px] sm:text-[18.5px] font-black text-white mt-0.5 truncate flex items-center gap-1.5">
+
+                  <div className="flex items-center gap-2 shrink-0 ml-3">
                     <a
-                      href={obtenerUrlBOEParaNorma(
-                        obtenerNormaEfectivaDePregunta(preguntaValidandoBOE.pregunta, examenActivo),
-                        preguntaValidandoBOE.pregunta.justificacionLegal?.articulo || '',
-                        preguntaValidandoBOE.pregunta.justificacionLegal?.urlBOE
-                      )}
+                      href={normResHeader.urlBOE}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="hover:underline hover:text-amber-300 flex items-center gap-1.5 transition-colors cursor-pointer text-white"
-                      title="Abrir esta ley en el BOE oficial"
+                      className="py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[14.5px] font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+                      title={
+                        normResHeader.esVerificadaBOE
+                          ? 'Abrir el texto consolidado oficial en la web del BOE'
+                          : `Buscar ${normResHeader.normaMostrar} en boe.es`
+                      }
                     >
-                      <span>{obtenerNormaEfectivaDePregunta(preguntaValidandoBOE.pregunta, examenActivo)}</span>
-                      <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px] text-amber-400"></i>
+                      <span>Abrir en BOE</span>
+                      <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px]"></i>
                     </a>
-                    {preguntaValidandoBOE.pregunta.justificacionLegal?.articulo && (
-                      <span className="text-indigo-300 font-mono">
-                        · {preguntaValidandoBOE.pregunta.justificacionLegal.articulo}
-                      </span>
-                    )}
-                  </h3>
+                    <button
+                      type="button"
+                      onClick={() => setPreguntaValidandoBOE(null)}
+                      className="h-8 w-8 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                      title="Cerrar justificación"
+                    >
+                      <i className="fa-solid fa-xmark text-[15.5px]"></i>
+                    </button>
+                  </div>
                 </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0 ml-3">
-                <a
-                  href={obtenerUrlBOEParaNorma(
-                    obtenerNormaEfectivaDePregunta(preguntaValidandoBOE.pregunta, examenActivo),
-                    preguntaValidandoBOE.pregunta.justificacionLegal?.articulo || '',
-                    preguntaValidandoBOE.pregunta.justificacionLegal?.urlBOE
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[14.5px] font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
-                  title="Abrir el texto consolidado oficial en la web del BOE"
-                >
-                  <span>Abrir en BOE</span>
-                  <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px]"></i>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setPreguntaValidandoBOE(null)}
-                  className="h-8 w-8 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                  title="Cerrar justificación"
-                >
-                  <i className="fa-solid fa-xmark text-[15.5px]"></i>
-                </button>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Modal Body - Formato Horizontal Equilibrado (50% / 50%) con Tipografía Adaptativa (+1pt) */}
             {(() => {
@@ -5150,8 +5159,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                     {(() => {
                       const opcCorr = preg.opciones.find((o) => o.esCorrecta);
                       const fundamento = (preg.justificacionLegal?.fundamento || '').trim();
-                      const norma = obtenerNormaEfectivaDePregunta(preg, examenActivo);
-                      const articulo = preg.justificacionLegal?.articulo || '';
+                      const normRes = resolverNormativaRevisionPregunta(preg);
+                      const norma = normRes.normaMostrar;
+                      const articulo = normRes.articuloMostrar;
 
                       // Pattern to detect explicit practical example division within fundamento
                       const separadorRegex = /(?:ejemplo\s+pr[áa]ctico|caso\s+pr[áa]ctico|aplicaci[óo]n\s+pr[áa]ctica|aplicaci[óo]n\s+al\s+caso|supuesto\s+pr[áa]ctico|resoluci[óo]n\s+pr[áa]ctica)[\s:.-]+/i;
@@ -5255,11 +5265,15 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <a
-                                  href={obtenerUrlBOEParaNorma(norma, articulo, preg.justificacionLegal?.urlBOE)}
+                                  href={normRes.urlBOE}
                                   target="_blank"
-                                  rel="noreferrer"
+                                  rel="noopener noreferrer"
                                   className="text-[13.5px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
-                                  title={`Abrir ${norma} ${articulo} en el BOE oficial`}
+                                  title={
+                                    normRes.esVerificadaBOE
+                                      ? `Abrir ${norma} ${articulo} en el BOE oficial`
+                                      : `Buscar ${norma} en boe.es`
+                                  }
                                 >
                                   <i className="fa-solid fa-scale-balanced text-amber-700 dark:text-amber-300 text-[11.5px]"></i>
                                   <span>{norma} {articulo ? `• ${articulo}` : ''}</span>
@@ -5275,9 +5289,8 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                                   ? renderizarTextoConEnlacesBOE(argumentacionLegal, {
                                       norma,
                                       articulo,
-                                      urlBOE: preg.justificacionLegal?.urlBOE,
-                                      textoRespaldo: preg.enunciado,
-                                      mostrarEnlaceArticuloSiFalta: true,
+                                      urlBOE: normRes.esVerificadaBOE ? normRes.urlBOE : undefined,
+                                      mostrarEnlaceArticuloSiFalta: normRes.esVerificadaBOE,
                                     })
                                   : 'Sin fundamentación legal especificada.'}
                               </p>
@@ -5334,16 +5347,15 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                                   renderizarTextoConEnlacesBOE(ejemploPractico, {
                                     norma,
                                     articulo,
-                                    urlBOE: preg.justificacionLegal?.urlBOE,
-                                    textoRespaldo: preg.enunciado,
+                                    urlBOE: normRes.esVerificadaBOE ? normRes.urlBOE : undefined,
                                   })
                                 ) : (
                                   <span className="italic text-slate-400 dark:text-slate-500 text-[14.5px]">
                                     En este supuesto, la aplicación directa de{' '}
                                     <a
-                                      href={obtenerUrlBOEParaNorma(norma, articulo, preg.justificacionLegal?.urlBOE)}
+                                      href={normRes.urlBOE}
                                       target="_blank"
-                                      rel="noreferrer"
+                                      rel="noopener noreferrer"
                                       className="font-bold underline text-sky-800 dark:text-sky-300 inline-flex items-center gap-0.5"
                                     >
                                       {norma}{articulo ? ` (${articulo})` : ''}
@@ -5547,9 +5559,9 @@ export const AITestGenerator: React.FC<AITestGeneratorProps> = ({
                                   ))
                                 ) : (
                                   <a
-                                    href={obtenerUrlBOEParaNorma(norma, articulo, preg.justificacionLegal?.urlBOE)}
+                                    href={normRes.urlBOE}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 py-0.5 px-2 rounded-md bg-white hover:bg-amber-50 dark:bg-slate-800 dark:hover:bg-amber-950/40 border border-indigo-200 hover:border-amber-400 dark:border-indigo-800 text-[12.5px] text-indigo-800 dark:text-indigo-200 hover:text-amber-900 dark:hover:text-amber-300 font-bold font-mono transition-colors shadow-2xs"
                                     title={`Consultar ${norma} en el BOE oficial`}
                                   >

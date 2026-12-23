@@ -65,9 +65,15 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
   const [bloqueExamen, setBloqueExamen] = useState<BloqueCatalogoId>(
     examenInicial.bloque || 'B3'
   );
-  const [leyPrincipalExamen, setLeyPrincipalExamen] = useState<CodigoLeyCanonica>(
-    examenInicial.leyPrincipal || 'LPAC'
-  );
+  const [leyesVinculadasExamen, setLeyesVinculadasExamen] = useState<CodigoLeyCanonica[]>(() => {
+    const lista = Array.from(
+      new Set<CodigoLeyCanonica>([
+        ...(examenInicial.leyPrincipal ? [examenInicial.leyPrincipal] : []),
+        ...(Array.isArray(examenInicial.leyesCanonicas) ? examenInicial.leyesCanonicas : []),
+      ])
+    ).filter(Boolean);
+    return lista.length > 0 ? lista : ['LPAC'];
+  });
   const [temaExamen, setTemaExamen] = useState<string>(examenInicial.temaId || '');
   const [preguntas, setPreguntas] = useState<PreguntaExamen[]>(() =>
     examenInicial.preguntas.map((p) => ({ ...p }))
@@ -138,20 +144,42 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
     });
   };
 
-  const handleCambiarLeyExamen = (nuevaLey: CodigoLeyCanonica) => {
-    setLeyPrincipalExamen(nuevaLey);
-    const def = mapaLeyesActivo[nuevaLey];
-    if (def && nuevaLey !== 'OTRAS') {
-      setBloqueExamen(def.bloquePorDefecto);
-    }
+  const leyPrincipalExamen: CodigoLeyCanonica = leyesVinculadasExamen[0] || 'LPAC';
+
+  const handleAgregarLeyVinculada = (nuevaLey: CodigoLeyCanonica) => {
+    if (!nuevaLey) return;
+    setLeyesVinculadasExamen((prev) => {
+      if (prev.includes(nuevaLey)) return prev;
+      // Si la única ley actual era el comodín 'OTRAS', sustituirla por la ley concreta
+      if (prev.length === 1 && prev[0] === 'OTRAS' && nuevaLey !== 'OTRAS') {
+        return [nuevaLey];
+      }
+      return [...prev, nuevaLey];
+    });
+  };
+
+  const handleQuitarLeyVinculada = (codigo: CodigoLeyCanonica) => {
+    setLeyesVinculadasExamen((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((c) => c !== codigo);
+    });
+  };
+
+  const handleEstablecerLeyPrincipal = (codigo: CodigoLeyCanonica) => {
+    setLeyesVinculadasExamen((prev) => {
+      if (!prev.includes(codigo)) return [codigo, ...prev];
+      return [codigo, ...prev.filter((c) => c !== codigo)];
+    });
   };
 
   const aplicarNivel1ATodas = () => {
+    const secundarias = leyesVinculadasExamen.slice(1);
     setPreguntas((prev) =>
       prev.map((p) => ({
         ...p,
         bloque: bloqueExamen,
         ley: leyPrincipalExamen,
+        leyesSecundarias: secundarias.length > 0 ? secundarias : undefined,
         temaId: temaExamen ? temaExamen : p.temaId ?? null,
       }))
     );
@@ -181,7 +209,13 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
     };
     const reMigrado = migrarCatalogacionExamen(limpio);
     setBloqueExamen(reMigrado.bloque || 'B3');
-    setLeyPrincipalExamen(reMigrado.leyPrincipal || 'LPAC');
+    const detectadas = Array.from(
+      new Set<CodigoLeyCanonica>([
+        ...(reMigrado.leyPrincipal ? [reMigrado.leyPrincipal] : []),
+        ...(Array.isArray(reMigrado.leyesCanonicas) ? reMigrado.leyesCanonicas : []),
+      ])
+    ).filter(Boolean);
+    setLeyesVinculadasExamen(detectadas.length > 0 ? detectadas : ['LPAC']);
     setTemaExamen(reMigrado.temaId || '');
     setPreguntas(reMigrado.preguntas);
   };
@@ -197,15 +231,22 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
         temasPersonalizados || []
       );
     }
+    const leyesFinales: CodigoLeyCanonica[] =
+      leyesVinculadasExamen.length > 0 ? leyesVinculadasExamen : ['OTRAS'];
     const examenActualizado = sincronizarCamposLegacyDesdeCatalogacion(
       {
         ...examen,
         bloque: bloqueExamen,
-        leyPrincipal: leyPrincipalExamen,
+        bloquesIncluidos: [bloqueExamen],
+        leyPrincipal: leyesFinales[0],
+        leyesCanonicas: leyesFinales,
         temaId: temaExamen || null,
         preguntas,
       },
-      { actualizarEtiquetasBOE: sincronizarBOE }
+      {
+        actualizarEtiquetasBOE: sincronizarBOE,
+        preservarNivelExamenExplicitamente: true,
+      }
     );
     onGuardar(examenActualizado);
   };
@@ -288,7 +329,7 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[10px] font-black uppercase font-mono text-slate-500 dark:text-slate-400 mb-1">
-                  Bloque principal
+                  Bloque único del test
                 </label>
                 <select
                   value={bloqueExamen}
@@ -305,26 +346,37 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
 
               <div>
                 <label className="block text-[10px] font-black uppercase font-mono text-slate-500 dark:text-slate-400 mb-1">
-                  Ley / Materia principal
+                  Leyes / Materias vinculadas ({leyesVinculadasExamen.length})
                 </label>
                 <select
-                  value={leyPrincipalExamen}
-                  onChange={(e) => handleCambiarLeyExamen(e.target.value as CodigoLeyCanonica)}
+                  value=""
+                  onChange={(e) => {
+                    const val = e.target.value as CodigoLeyCanonica;
+                    if (val) handleAgregarLeyVinculada(val);
+                  }}
                   className="w-full py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100"
                 >
+                  <option value="">+ Añadir ley o materia vinculada...</option>
                   <optgroup label={`Recomendadas en ${bloqueExamen}`}>
-                    {leyesDelBloqueExamen.map((l) => (
-                      <option key={l.codigo} value={l.codigo}>
-                        {formatearEtiquetaLey(l)}
-                      </option>
-                    ))}
+                    {leyesDelBloqueExamen.map((l) => {
+                      const yaVinculada = leyesVinculadasExamen.includes(l.codigo);
+                      return (
+                        <option key={l.codigo} value={l.codigo} disabled={yaVinculada}>
+                          {yaVinculada ? '✓ ' : ''}
+                          {formatearEtiquetaLey(l)}
+                        </option>
+                      );
+                    })}
                   </optgroup>
                   <optgroup label="Todo el catálogo (Legislación y Temario)">
-                    {catalogoLeyesActivo.map((l) => (
-                      <option key={`all-${l.codigo}`} value={l.codigo}>
-                        [{l.bloquePorDefecto}] {formatearEtiquetaLey(l)}
-                      </option>
-                    ))}
+                    {catalogoLeyesActivo.map((l) => {
+                      const yaVinculada = leyesVinculadasExamen.includes(l.codigo);
+                      return (
+                        <option key={`all-${l.codigo}`} value={l.codigo} disabled={yaVinculada}>
+                          {yaVinculada ? '✓ ' : ''}[{l.bloquePorDefecto}] {formatearEtiquetaLey(l)}
+                        </option>
+                      );
+                    })}
                   </optgroup>
                 </select>
               </div>
@@ -357,21 +409,75 @@ export const CatalogacionDosNivelesModal: React.FC<CatalogacionDosNivelesModalPr
               </div>
             </div>
 
+            {/* Chips de leyes vinculadas al test (permite 2 o más leyes bajo un solo bloque) */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[10px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400 mr-0.5">
+                Vinculadas:
+              </span>
+              {leyesVinculadasExamen.map((codigo, idx) => {
+                const def = mapaLeyesActivo[codigo];
+                const esPrincipal = idx === 0;
+                const etiqueta = def ? formatearEtiquetaLey(def) : codigo;
+                return (
+                  <span
+                    key={codigo}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                      esPrincipal
+                        ? 'bg-indigo-600 text-white border-indigo-700 shadow-2xs'
+                        : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-indigo-200 dark:border-indigo-800'
+                    }`}
+                  >
+                    {esPrincipal ? (
+                      <span
+                        className="text-[9.5px] font-mono uppercase px-1 py-0.2 rounded bg-white/20 text-white"
+                        title="Ley principal del test"
+                      >
+                        Principal
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleEstablecerLeyPrincipal(codigo)}
+                        className="text-slate-400 hover:text-amber-500 transition-colors cursor-pointer"
+                        title="Marcar como ley principal del test"
+                      >
+                        <i className="fa-regular fa-star text-[10px]"></i>
+                      </button>
+                    )}
+                    <span>{etiqueta}</span>
+                    {leyesVinculadasExamen.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleQuitarLeyVinculada(codigo)}
+                        className={`ml-0.5 w-4 h-4 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                          esPrincipal
+                            ? 'hover:bg-white/25 text-white/90'
+                            : 'hover:bg-rose-100 dark:hover:bg-rose-950/60 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400'
+                        }`}
+                        title="Desvincular esta ley del test"
+                      >
+                        <i className="fa-solid fa-xmark text-[9.5px]"></i>
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+
             {/* Resumen agregado en vivo */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-indigo-200/70 dark:border-slate-700">
               <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                <span className="font-mono font-bold text-slate-500 uppercase">Detectado:</span>
-                {resumenAgregado.bloques.map(([b, cnt]) => {
-                  const def = BLOQUES_CATALOGO_POR_ID[b];
-                  return (
-                    <span
-                      key={b}
-                      className={`px-2 py-0.5 rounded-md border font-mono font-bold ${def?.badgeClass || ''}`}
-                    >
-                      {b}: {cnt}
-                    </span>
-                  );
-                })}
+                <span className="font-mono font-bold text-slate-500 uppercase">Asignado:</span>
+                <span
+                  className={`px-2 py-0.5 rounded-md border font-mono font-bold ${
+                    BLOQUES_CATALOGO_POR_ID[bloqueExamen]?.badgeClass || ''
+                  }`}
+                >
+                  Bloque único: {bloqueExamen}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 font-mono font-semibold text-indigo-700 dark:text-indigo-300">
+                  Leyes: {leyesVinculadasExamen.length}
+                </span>
                 <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono font-semibold text-slate-600 dark:text-slate-300">
                   Indep. para test 70p: {resumenAgregado.independientes}/{preguntas.length}
                 </span>

@@ -83,6 +83,10 @@ import {
   formatearTamanoBytes,
   leerArchivoTextoOGzip,
 } from './utils/backupCompression';
+import {
+  ejecutarSaneamientoIntegralBOE,
+  sanearItemAlmacenDudaBOE,
+} from './utils/boeMigrationHelper';
 import { EXAMENES_PRECARGADOS_OFICIALES } from './constants/boeData';
 import {
   BLOQUES_OFICIALES_CATALOGO,
@@ -198,9 +202,12 @@ export default function App() {
   });
 
   // BASE DE DATOS 3: Biblioteca — Pestaña 1 (Almacén de dudas) y Pestaña 2 (Base de datos de documentos y enlaces)
-  const [almacenDudas, setAlmacenDudas] = useState<ItemAlmacenDuda[]>(() =>
-    leerDatoPersistenteSincrono<ItemAlmacenDuda[]>('c1_almacen_dudas', [])
-  );
+  const [almacenDudas, setAlmacenDudas] = useState<ItemAlmacenDuda[]>(() => {
+    const guardadas = leerDatoPersistenteSincrono<ItemAlmacenDuda[]>('c1_almacen_dudas', []);
+    return Array.isArray(guardadas)
+      ? guardadas.filter(Boolean).map((d) => sanearItemAlmacenDudaBOE(d).item)
+      : [];
+  });
 
   const [bibliotecaDocumentos, setBibliotecaDocumentos] = useState<DocumentoBibliotecaItem[]>(() =>
     leerBibliotecaDocumentosDeLocalStorage()
@@ -292,9 +299,28 @@ export default function App() {
       }
     } catch (_) {}
 
-    // Asegurar que el banco inicial (incluyendo exámenes oficiales precargados) queda registrado en IndexedDB
-    guardarEnLocalStorageSeguro('c1_banco_examenes', bancoExamenes);
-    guardarEnLocalStorageSeguro('c1_historial_pruebas', historialPruebas);
+    // Migración silenciosa v2 de enlaces BOE sobre todos los tests, historial, dudas y sesión activa
+    // (sin alterar notas, progreso, historial ni preguntas marcadas como importantes)
+    const resultadoMigracionBOE = ejecutarSaneamientoIntegralBOE({
+      bancoExamenes,
+      historialPruebas,
+      almacenDudas,
+      forzar: false,
+      persistir: true,
+    });
+
+    if (resultadoMigracionBOE.ejecutada) {
+      setBancoExamenes(resultadoMigracionBOE.bancoActualizado);
+      setHistorialPruebas(resultadoMigracionBOE.historialActualizado);
+      setAlmacenDudas(resultadoMigracionBOE.dudasActualizadas);
+      guardarEnLocalStorageSeguro('c1_banco_examenes', resultadoMigracionBOE.bancoActualizado);
+      guardarEnLocalStorageSeguro('c1_historial_pruebas', resultadoMigracionBOE.historialActualizado);
+      guardarEnLocalStorageSeguro('c1_almacen_dudas', resultadoMigracionBOE.dudasActualizadas);
+    } else {
+      // Asegurar que el banco inicial (incluyendo exámenes oficiales precargados) queda registrado en IndexedDB
+      guardarEnLocalStorageSeguro('c1_banco_examenes', bancoExamenes);
+      guardarEnLocalStorageSeguro('c1_historial_pruebas', historialPruebas);
+    }
 
     const cancelarSuscripcion = suscribirEstadoBaseDatosIDB((nuevoEstado) => {
       setEstadoIDB(nuevoEstado);
@@ -797,10 +823,19 @@ export default function App() {
       : temasPersonalizados;
     sincronizarCatalogoDesdeLegislacionYTemario(nuevaLegis, nuevosTemas);
 
-    setBancoExamenes(res.bancoExamenes);
-    setHistorialPruebas(res.historialPruebas);
+    // Saneamiento automático de enlaces BOE al restaurar cualquier copia (incluidas copias antiguas)
+    const saneamientoRestauracion = ejecutarSaneamientoIntegralBOE({
+      bancoExamenes: res.bancoExamenes,
+      historialPruebas: res.historialPruebas,
+      almacenDudas: Array.isArray(res.almacenDudas) ? res.almacenDudas : almacenDudas,
+      forzar: true,
+      persistir: true,
+    });
+
+    setBancoExamenes(saneamientoRestauracion.bancoActualizado);
+    setHistorialPruebas(saneamientoRestauracion.historialActualizado);
     if (Array.isArray(res.almacenDudas)) {
-      setAlmacenDudas(res.almacenDudas);
+      setAlmacenDudas(saneamientoRestauracion.dudasActualizadas);
     }
     if (Array.isArray(res.bibliotecaDocumentos)) {
       setBibliotecaDocumentos(res.bibliotecaDocumentos);
@@ -839,16 +874,54 @@ export default function App() {
       setTamanoModoLectura(res.modoLecturaTamanoRestaurado);
     }
     setVersionFalladasApp((v) => v + 1);
-    guardarEnLocalStorageSeguro('c1_banco_examenes', res.bancoExamenes);
-    guardarEnLocalStorageSeguro('c1_historial_pruebas', res.historialPruebas);
+    guardarEnLocalStorageSeguro('c1_banco_examenes', saneamientoRestauracion.bancoActualizado);
+    guardarEnLocalStorageSeguro('c1_historial_pruebas', saneamientoRestauracion.historialActualizado);
 
     const etiquetaModo = modo === 'fusionar' ? 'fusionada' : 'restaurada';
     const sufijoArchivo = nombreArchivo ? ` (${nombreArchivo})` : '';
     mostrarToast(
-      `Copia ${etiquetaModo}${sufijoArchivo} y guardada en IndexedDB: ${res.bancoExamenes.length} exámenes (${res.preguntasBancoTotales.toLocaleString('es-ES')} preg.), ${res.historialPruebas.length} intentos, ${res.almacenDudas?.length || 0} dudas y ${res.bibliotecaDocumentos?.length || 0} enlaces.`,
+      `Copia ${etiquetaModo}${sufijoArchivo} y guardada en IndexedDB: ${saneamientoRestauracion.bancoActualizado.length} exámenes (${res.preguntasBancoTotales.toLocaleString('es-ES')} preg.), ${saneamientoRestauracion.historialActualizado.length} intentos, ${res.almacenDudas?.length || 0} dudas y ${res.bibliotecaDocumentos?.length || 0} enlaces.`,
       'exito'
     );
     setMostrarModalBackup(false);
+  };
+
+  const handleReescanearEnlacesBOEManual = () => {
+    const res = ejecutarSaneamientoIntegralBOE({
+      bancoExamenes,
+      historialPruebas,
+      almacenDudas,
+      forzar: true,
+      persistir: true,
+    });
+
+    setBancoExamenes(res.bancoActualizado);
+    setHistorialPruebas(res.historialActualizado);
+    setAlmacenDudas(res.dudasActualizadas);
+
+    if (examenSeleccionadoParaTest) {
+      const actualizado =
+        res.bancoActualizado.find((ex) => ex.id === examenSeleccionadoParaTest.id) ||
+        res.historialActualizado.find((ex) => ex.id === examenSeleccionadoParaTest.id);
+      if (actualizado) {
+        setExamenSeleccionadoParaTest(actualizado);
+      }
+    }
+
+    const totalActualizadas = res.preguntasReparadas + res.dudasReparadas;
+    mostrarToast(
+      totalActualizadas > 0
+        ? `Enlaces BOE reescaneados: ${res.examenesRevisados} exámenes verificados y ${totalActualizadas} elementos actualizados sin alterar tu progreso.`
+        : `Enlaces BOE verificados en ${res.examenesRevisados} exámenes (${res.preguntasRevisadas} preguntas): todos estaban ya actualizados.`,
+      'exito'
+    );
+
+    return {
+      examenesRevisados: res.examenesRevisados,
+      preguntasRevisadas: res.preguntasRevisadas,
+      preguntasReparadas: res.preguntasReparadas,
+      dudasReparadas: res.dudasReparadas,
+    };
   };
 
   const handleIniciarExportacionConProgreso = async (params: {
@@ -4119,6 +4192,7 @@ export default function App() {
         }
         onIniciarExportacionConProgreso={handleIniciarExportacionConProgreso}
         onIniciarImportacionConProgreso={handleIniciarImportacionConProgreso}
+        onReescanearEnlacesBOE={handleReescanearEnlacesBOEManual}
         onNotificar={mostrarToast}
       />
 

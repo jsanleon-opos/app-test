@@ -53,6 +53,12 @@ interface GestorCopiasSeguridadModalProps {
     file: File,
     modo: 'fusionar' | 'reemplazar'
   ) => void;
+  onReescanearEnlacesBOE?: () => {
+    examenesRevisados: number;
+    preguntasRevisadas: number;
+    preguntasReparadas: number;
+    dudasReparadas: number;
+  };
   onNotificar: (texto: string, tipo: 'exito' | 'error' | 'info') => void;
 }
 
@@ -70,6 +76,7 @@ export const GestorCopiasSeguridadModal: React.FC<GestorCopiasSeguridadModalProp
   onCopiaRestaurada,
   onIniciarExportacionConProgreso,
   onIniciarImportacionConProgreso,
+  onReescanearEnlacesBOE,
   onNotificar,
 }) => {
   const [modalidadActiva, setModalidadActiva] = useState<ModalidadExportacionCopia>('completa');
@@ -78,6 +85,12 @@ export const GestorCopiasSeguridadModal: React.FC<GestorCopiasSeguridadModalProp
   const [errorImportacion, setErrorImportacion] = useState<string | null>(null);
   const [ultimoResumenExportado, setUltimoResumenExportado] =
     useState<ResumenCopiaSeguridadExportada | null>(null);
+  const [resumenReescaneoBOE, setResumenReescaneoBOE] = useState<{
+    examenesRevisados: number;
+    preguntasRevisadas: number;
+    preguntasReparadas: number;
+    dudasReparadas: number;
+  } | null>(null);
   const [dragActivo, setDragActivo] = useState<boolean>(false);
 
   // Estado para Modalidad 3: Selección por Bloques o Exámenes concretos
@@ -842,6 +855,36 @@ export const GestorCopiasSeguridadModal: React.FC<GestorCopiasSeguridadModalProp
             </p>
           </div>
         </div>
+
+        {/* Mantenimiento discreto de enlaces BOE */}
+        {onReescanearEnlacesBOE && (
+          <div className="px-4 py-3 rounded-2xl bg-slate-50/90 dark:bg-slate-900/50 border border-slate-200/90 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <i className="fa-solid fa-scale-balanced text-[11px] text-amber-600 dark:text-amber-400"></i>
+                <span>Ajustes de normativa · Enlaces al BOE</span>
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {resumenReescaneoBOE
+                  ? `Último reescaneo: ${resumenReescaneoBOE.examenesRevisados} exámenes (${resumenReescaneoBOE.preguntasRevisadas} preg.) verificados · ${resumenReescaneoBOE.preguntasReparadas + resumenReescaneoBOE.dudasReparadas} actualizados.`
+                  : 'Recalcula los códigos y enlaces BOE de todos los tests guardados sin tocar notas, favoritos ni historial.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={Boolean(procesandoAccion)}
+              onClick={() => {
+                const res = onReescanearEnlacesBOE();
+                setResumenReescaneoBOE(res);
+              }}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:border-amber-400 dark:hover:border-amber-600 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              title="Reescanear y recalcular los enlaces BOE en todos los exámenes, historial y almacén de dudas"
+            >
+              <i className="fa-solid fa-arrows-rotate text-[11px] text-amber-600 dark:text-amber-400"></i>
+              <span>Reescanear enlaces BOE</span>
+            </button>
+          </div>
+        )}
 
         <div className="flex justify-end pt-1">
           <button

@@ -11,7 +11,11 @@ import { GestorRecursosArgumentacionPregunta } from './GestorRecursosArgumentaci
 import {
   obtenerRecursosArgumentacionDePregunta,
 } from '../utils/jsonExamHelper';
-import { obtenerUrlBOEParaNorma, renderizarTextoConEnlacesBOE } from '../utils/boeUrlHelper';
+import {
+  obtenerUrlBOEParaNorma,
+  renderizarTextoConEnlacesBOE,
+  resolverNormativaRevisionPregunta,
+} from '../utils/boeUrlHelper';
 import {
   esNormaGenerica,
   formatearBadgeConvocatoriaOficial,
@@ -1466,17 +1470,14 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
         const idxActual = preguntasDelAlmacen.findIndex((p) => p.id === preg.id);
         const totalPreguntas = preguntasDelAlmacen.length > 0 ? preguntasDelAlmacen.length : 1;
 
-        const norma = obtenerNormaEfectivaDePregunta(preg);
-        const articulo = preg.justificacionLegal?.articulo || 'Precepto aplicable';
-        const codigoBOE = preg.justificacionLegal?.codigoBOE || (norma.toLowerCase().includes('constituci') ? 'BOE-A-1978-31229' : 'BOE-A');
+        const normRes = resolverNormativaRevisionPregunta(preg);
+        const norma = normRes.normaMostrar;
+        const articulo = normRes.articuloMostrar;
+        const codigoBOE = normRes.codigoBOE;
         const codigoInedita = (preg.preguntaId !== undefined
           ? `INED-${String(preg.preguntaId).padStart(4, '0').toUpperCase()}`
           : `INED-${(idxActual >= 0 ? idxActual + 1 : 1).toString().padStart(4, '0')}`);
-        const urlBOE =
-          preg.justificacionLegal?.urlBOE ||
-          (codigoBOE && !codigoBOE.startsWith('BOE-A')
-            ? `https://www.boe.es/buscar/act.php?id=${codigoBOE}`
-            : 'https://www.boe.es');
+        const urlBOE = normRes.urlBOE;
 
         const opciones = preg.opciones || [];
         const opcCorr =
@@ -1544,17 +1545,23 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                           Inédita: {codigoInedita}
                         </span>
                       )}
-                      <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/80 text-white font-mono">
-                        {codigoBOE}
-                      </span>
+                      {codigoBOE && (
+                        <span className="text-[12.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/80 text-white font-mono">
+                          {codigoBOE}
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-[16.5px] sm:text-[18.5px] font-black text-white mt-0.5 truncate flex items-center gap-1.5">
                       <a
-                        href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
+                        href={urlBOE}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="hover:underline hover:text-amber-300 flex items-center gap-1.5 transition-colors cursor-pointer text-white"
-                        title="Abrir esta ley en el BOE oficial"
+                        title={
+                          normRes.esVerificadaBOE
+                            ? `Abrir ${norma} en el BOE consolidado`
+                            : `Buscar ${norma} en boe.es`
+                        }
                       >
                         <span>{norma}</span>
                         <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px] text-amber-400"></i>
@@ -1570,11 +1577,15 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
 
                 <div className="flex items-center gap-2 shrink-0 ml-3">
                   <a
-                    href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
+                    href={urlBOE}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[14.5px] font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
-                    title="Abrir el texto consolidado oficial en la web del BOE"
+                    title={
+                      normRes.esVerificadaBOE
+                        ? 'Abrir el texto consolidado oficial en la web del BOE'
+                        : `Buscar ${norma} en boe.es`
+                    }
                   >
                     <span>Abrir en BOE</span>
                     <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px]"></i>
@@ -1846,11 +1857,15 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                             </span>
                             <div className="flex items-center gap-1.5">
                               <a
-                                href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
+                                href={urlBOE}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="text-[13.5px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
-                                title={`Abrir ${norma} ${articulo} en el BOE oficial`}
+                                title={
+                                  normRes.esVerificadaBOE
+                                    ? `Abrir ${norma} ${articulo} en el BOE oficial`
+                                    : `Buscar ${norma} en boe.es`
+                                }
                               >
                                 <i className="fa-solid fa-scale-balanced text-amber-700 dark:text-amber-300 text-[11.5px]"></i>
                                 <span>{norma} {articulo ? `• ${articulo}` : ''}</span>
@@ -1866,9 +1881,8 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                 ? renderizarTextoConEnlacesBOE(argumentacionLegal, {
                                     norma,
                                     articulo,
-                                    urlBOE,
-                                    textoRespaldo: preg.enunciado,
-                                    mostrarEnlaceArticuloSiFalta: true,
+                                    urlBOE: normRes.esVerificadaBOE ? urlBOE : undefined,
+                                    mostrarEnlaceArticuloSiFalta: normRes.esVerificadaBOE,
                                   })
                                 : 'Sin fundamentación legal especificada.'}
                             </p>
@@ -1926,16 +1940,15 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                 renderizarTextoConEnlacesBOE(ejemploPractico, {
                                   norma,
                                   articulo,
-                                  urlBOE,
-                                  textoRespaldo: preg.enunciado,
+                                  urlBOE: normRes.esVerificadaBOE ? urlBOE : undefined,
                                 })
                               ) : (
                                 <span className="italic text-slate-400 dark:text-slate-500 text-[14.5px]">
                                   En este supuesto, la aplicación directa de{' '}
                                   <a
-                                    href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
+                                    href={urlBOE}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                     className="font-bold underline text-sky-800 dark:text-sky-300 inline-flex items-center gap-0.5"
                                   >
                                     {norma}{articulo ? ` (${articulo})` : ''}
@@ -2106,9 +2119,9 @@ export const AlmacenDudasView: React.FC<AlmacenDudasViewProps> = ({
                                 ))
                               ) : (
                                 <a
-                                  href={obtenerUrlBOEParaNorma(norma, articulo, urlBOE)}
+                                  href={urlBOE}
                                   target="_blank"
-                                  rel="noreferrer"
+                                  rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 py-0.5 px-2 rounded-md bg-white hover:bg-amber-50 dark:bg-slate-800 dark:hover:bg-amber-950/40 border border-indigo-200 hover:border-amber-400 dark:border-indigo-800 text-[12.5px] text-indigo-800 dark:text-indigo-200 hover:text-amber-900 dark:hover:text-amber-300 font-bold font-mono transition-colors shadow-2xs"
                                   title={`Consultar ${norma} en el BOE oficial`}
                                 >

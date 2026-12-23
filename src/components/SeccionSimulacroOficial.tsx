@@ -36,7 +36,11 @@ import {
   obtenerReferenciaConvocatoriaOficial,
   registrarRespuestasEnControlFalladas,
 } from '../utils/tematicaClassifier';
-import { obtenerUrlBOEParaNorma, renderizarTextoConEnlacesBOE } from '../utils/boeUrlHelper';
+import {
+  obtenerUrlBOEParaNorma,
+  renderizarTextoConEnlacesBOE,
+  resolverNormativaRevisionPregunta,
+} from '../utils/boeUrlHelper';
 import { SelectorLeyesEInformaticaModal } from './SelectorLeyesEInformaticaModal';
 import { ConfirmarEvaluacionModal } from './ConfirmarEvaluacionModal';
 import { GestorRecursosArgumentacionPregunta } from './GestorRecursosArgumentacionPregunta';
@@ -2033,6 +2037,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
         ? respuestasUsuario[preguntaModalJustificacion]
         : undefined;
     const opcCorrectaModal = preguntaEnModal?.opciones.find((o) => o.esCorrecta);
+    const normResModal = preguntaEnModal ? resolverNormativaRevisionPregunta(preguntaEnModal) : null;
 
     const claseEnunciadoModoLectura =
       tamanoModoLectura === 'extra'
@@ -3163,21 +3168,27 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                       </span>
                     );
                   })()}
+                  {normResModal?.codigoBOE && (
+                    <span className="px-2 py-0.5 rounded bg-indigo-900/80 text-indigo-200 border border-indigo-700/60 font-mono text-[12px]">
+                      {normResModal.codigoBOE}
+                    </span>
+                  )}
                   <span className="text-[15.5px] font-black">
-                    {obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo)} ·{' '}
-                    {preguntaEnModal.justificacionLegal?.articulo || 'Precepto aplicable'}
+                    {normResModal?.normaMostrar || 'Normativa aplicable'}
+                    {normResModal?.articuloMostrar ? ` · ${normResModal.articuloMostrar}` : ''}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <a
-                    href={obtenerUrlBOEParaNorma(
-                      obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo),
-                      preguntaEnModal.justificacionLegal?.articulo,
-                      preguntaEnModal.justificacionLegal?.urlBOE
-                    )}
+                    href={normResModal?.urlBOE || 'https://www.google.com/search?q=site:boe.es'}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[13.5px] font-black flex items-center gap-1.5"
+                    title={
+                      normResModal?.esVerificadaBOE
+                        ? 'Abrir texto consolidado en el BOE'
+                        : `Buscar ${normResModal?.normaMostrar || 'normativa'} en boe.es`
+                    }
                   >
                     <span>Abrir en BOE</span>
                     <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px]"></i>
@@ -3248,19 +3259,15 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                         <span>1. ARGUMENTACIÓN LEGAL Y FUNDAMENTACIÓN BOE</span>
                       </span>
                       <a
-                        href={obtenerUrlBOEParaNorma(
-                          obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo),
-                          preguntaEnModal.justificacionLegal?.articulo,
-                          preguntaEnModal.justificacionLegal?.urlBOE
-                        )}
+                        href={normResModal?.urlBOE || 'https://www.google.com/search?q=site:boe.es'}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[12.5px] font-mono font-bold flex items-center gap-1 transition-colors"
                       >
                         <span>
-                          {obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo)}
-                          {preguntaEnModal.justificacionLegal?.articulo
-                            ? ` · ${preguntaEnModal.justificacionLegal.articulo}`
+                          {normResModal?.normaMostrar || 'Normativa aplicable'}
+                          {normResModal?.articuloMostrar
+                            ? ` · ${normResModal.articuloMostrar}`
                             : ''}
                         </span>
                         <i className="fa-solid fa-arrow-up-right-from-square text-[10.5px]"></i>
@@ -3272,11 +3279,10 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                           opcCorrectaModal?.texto ||
                           'Fundamento verificado con la normativa oficial.',
                         {
-                          norma: obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo),
-                          articulo: preguntaEnModal.justificacionLegal?.articulo,
-                          urlBOE: preguntaEnModal.justificacionLegal?.urlBOE,
-                          textoRespaldo: preguntaEnModal.enunciado,
-                          mostrarEnlaceArticuloSiFalta: true,
+                          norma: normResModal?.normaMostrar,
+                          articulo: normResModal?.articuloMostrar,
+                          urlBOE: normResModal?.esVerificadaBOE ? normResModal.urlBOE : undefined,
+                          mostrarEnlaceArticuloSiFalta: Boolean(normResModal?.esVerificadaBOE),
                         }
                       )}
                     </p>
@@ -3308,7 +3314,7 @@ export const SeccionSimulacroOficial: React.FC<SeccionSimulacroOficialProps> = (
                         Catalogación Normativa / Informática
                       </span>
                       <span className="text-[13.5px] font-mono text-indigo-600 dark:text-indigo-400">
-                        {obtenerNormaEfectivaDePregunta(preguntaEnModal, simulacroActivo)}
+                        {normResModal?.normaMostrar || 'Normativa aplicable'}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">

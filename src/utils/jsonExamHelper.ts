@@ -30,6 +30,13 @@ import {
   resolverNormaYLeyesDePregunta,
   resolverDatosBOEOficial,
 } from './tematicaClassifier';
+import {
+  construirUrlBOEConArticulo,
+  construirUrlBusquedaGoogleBOE,
+  esCitaDisposicionSinArticulo,
+  extraerNumeroArticuloBOE,
+  resolverNormativaRevisionPregunta,
+} from './boeUrlHelper';
 import { migrarCatalogacionExamen } from './catalogoMigrator';
 import { sincronizarCatalogoDesdeLegislacionYTemario } from '../constants/catalogoMaestroC1';
 import {
@@ -876,28 +883,20 @@ export function validarYConvertirJSON(
       : undefined;
 
     const boeDesdeNormaResuelta = resolverDatosBOEOficial(normaResuelta);
+    const numArtResuelto = esCitaDisposicionSinArticulo(articuloLimpio)
+      ? null
+      : extraerNumeroArticuloBOE(articuloLimpio, true);
 
-    const codigoBOEResueltoRaw =
-      !opcionesInternas?.preservarResultadoIntegro &&
-      resolucionNorma.codigoBOE &&
-      resolucionNorma.codigoBOE !== 'BOE-A'
-        ? resolucionNorma.codigoBOE
-        : p.justificacionLegal?.codigoBOE || resolucionNorma.codigoBOE || 'BOE-A';
     const codigoBOEResuelto =
-      (!codigoBOEResueltoRaw || codigoBOEResueltoRaw === 'BOE-A') && boeDesdeNormaResuelta?.codigoBOE
-        ? boeDesdeNormaResuelta.codigoBOE
-        : codigoBOEResueltoRaw;
+      boeDesdeNormaResuelta?.codigoBOE ||
+      (resolucionNorma.codigoBOE && resolucionNorma.codigoBOE !== 'BOE-A' ? resolucionNorma.codigoBOE : '') ||
+      '';
 
-    const urlBOEResueltaRaw =
-      !opcionesInternas?.preservarResultadoIntegro &&
-      resolucionNorma.urlBOE &&
-      resolucionNorma.urlBOE !== 'https://www.boe.es'
-        ? resolucionNorma.urlBOE
-        : p.justificacionLegal?.urlBOE || resolucionNorma.urlBOE || 'https://www.boe.es';
-    const urlBOEResuelta =
-      (!urlBOEResueltaRaw || urlBOEResueltaRaw === 'https://www.boe.es') && boeDesdeNormaResuelta?.urlBOE
-        ? boeDesdeNormaResuelta.urlBOE
-        : urlBOEResueltaRaw;
+    const urlBOEResuelta = boeDesdeNormaResuelta?.urlBOE
+      ? construirUrlBOEConArticulo(boeDesdeNormaResuelta.urlBOE, numArtResuelto)
+      : resolucionNorma.urlBOE && resolucionNorma.urlBOE !== 'https://www.boe.es'
+      ? construirUrlBOEConArticulo(resolucionNorma.urlBOE, numArtResuelto)
+      : construirUrlBusquedaGoogleBOE(normaResuelta);
 
     const recursosRaw = Array.isArray(p.recursosArgumentacion)
       ? p.recursosArgumentacion
@@ -1150,21 +1149,25 @@ export function asegurarSeparacionYNormativaReserva(examen: ExamenCompleto): Exa
         ? [normaFinal]
         : p.leyesRelacionadas;
 
-    const boeDesdeNormaFinal = resolverDatosBOEOficial(normaFinal);
-    const codigoBOECandidato = legalExistente.codigoBOE || (p as any).codigoBOE || '';
-    const urlBOECandidata = legalExistente.urlBOE || (p as any).urlBOE || '';
+    const normResPregunta = resolverNormativaRevisionPregunta({
+      enunciado: p.enunciado,
+      leyesRelacionadas: leyesRelFinales,
+      justificacionLegal: {
+        norma: normaFinal,
+        articulo: legalExistente.articulo || (p as any).articulo || '',
+        fundamento:
+          legalExistente.fundamento ||
+          (p as any).fundamento ||
+          (p as any).explicacion ||
+          '',
+      },
+    });
 
     const justificacionLegal = {
-      norma: normaFinal || 'Normativa Oficial BOE',
-      articulo: legalExistente.articulo || (p as any).articulo || 'Precepto aplicable',
-      codigoBOE:
-        (!codigoBOECandidato || codigoBOECandidato === 'BOE-A') && boeDesdeNormaFinal?.codigoBOE
-          ? boeDesdeNormaFinal.codigoBOE
-          : codigoBOECandidato || 'BOE-A',
-      urlBOE:
-        (!urlBOECandidata || urlBOECandidata === 'https://www.boe.es') && boeDesdeNormaFinal?.urlBOE
-          ? boeDesdeNormaFinal.urlBOE
-          : urlBOECandidata || 'https://www.boe.es',
+      norma: normResPregunta.normaMostrar,
+      articulo: normResPregunta.articuloMostrar || legalExistente.articulo || (p as any).articulo || '',
+      codigoBOE: normResPregunta.codigoBOE || '',
+      urlBOE: normResPregunta.urlBOE,
       fundamento:
         legalExistente.fundamento ||
         (p as any).fundamento ||
@@ -1361,10 +1364,10 @@ function clonarPreguntaProfundo(pregunta: PreguntaExamen): PreguntaExamen {
     justificacionLegal: pregunta.justificacionLegal
       ? { ...pregunta.justificacionLegal }
       : {
-          norma: 'Normativa Oficial BOE',
-          articulo: 'Precepto aplicable',
-          codigoBOE: 'BOE-A',
-          urlBOE: 'https://www.boe.es',
+          norma: 'Normativa aplicable',
+          articulo: '',
+          codigoBOE: '',
+          urlBOE: 'https://www.google.com/search?q=site:boe.es',
           fundamento: 'Conforme a la normativa legal vigente publicada en el BOE (www.boe.es).',
         },
     leyesRelacionadas: Array.isArray(pregunta.leyesRelacionadas)
@@ -2098,45 +2101,50 @@ export function parsearTextoOArchivoJSON(
  */
 function detectarFundamentacionLegal(
   textoPregunta: string,
-  textoSupuesto?: string,
+  _textoSupuesto?: string,
   explicacionAdicional?: string,
-  tituloExamen?: string
+  _tituloExamen?: string
 ): { norma: string; articulo: string; codigoBOE: string; urlBOE: string; fundamento: string; leyesRelacionadas: string[] } {
   const explicacionLimpia = limpiarEtiquetasCitasResiduales(explicacionAdicional || '');
   const enunciadoLimpio = limpiarEtiquetasCitasResiduales(textoPregunta || '');
-  const tituloLimpio = limpiarEtiquetasCitasResiduales(tituloExamen || '');
 
-  // Extraer número de artículo priorizando la explicación/fundamento y luego el enunciado
-  const artMatch = `${explicacionLimpia} ${enunciadoLimpio}`.match(
-    /(?:art[íi]culos?|arts?\.?)\s*(\d+(?:\.\d+)?(?:\s*(?:bis|ter|qu[aá]ter))?)/i
-  );
-  const articulo = artMatch ? `Artículo ${artMatch[1]}` : 'Precepto aplicable';
-
-  // 1. Resolver mediante el extractor estricto de normas reales (fundamento -> enunciado -> título)
-  const resolucion = resolverNormaYLeyesDePregunta(
-    {
-      enunciado: enunciadoLimpio,
-      justificacionLegal: {
-        fundamento: explicacionLimpia,
-      },
+  // Extraer artículo o disposición priorizando exclusivamente la explicación/fundamento y luego el enunciado
+  const normRes = resolverNormativaRevisionPregunta({
+    enunciado: enunciadoLimpio,
+    justificacionLegal: {
+      fundamento: explicacionLimpia,
     },
-    tituloLimpio
-  );
+  });
+
+  // 1. Resolver exclusivamente desde Justificación legal (1.º) y Enunciado (2.º) — NUNCA título del test ni fallback aleatorio
+  const resolucion = resolverNormaYLeyesDePregunta({
+    enunciado: enunciadoLimpio,
+    justificacionLegal: {
+      fundamento: explicacionLimpia,
+    },
+  });
+
+  const articulo = normRes.articuloMostrar || '';
 
   if (!esNormaGenerica(resolucion.norma)) {
     const boeOficial = resolverDatosBOEOficial(resolucion.norma);
+    const codigoBOEFnal =
+      (resolucion.codigoBOE && resolucion.codigoBOE !== 'BOE-A' ? resolucion.codigoBOE : undefined) ||
+      boeOficial?.codigoBOE ||
+      '';
+    const urlBaseVerificada =
+      (resolucion.urlBOE && resolucion.urlBOE !== 'https://www.boe.es' ? resolucion.urlBOE : undefined) ||
+      boeOficial?.urlBOE;
+    const urlFinal = urlBaseVerificada
+      ? construirUrlBOEConArticulo(urlBaseVerificada, normRes.numeroArticuloEntero)
+      : construirUrlBusquedaGoogleBOE(boeOficial?.norma || resolucion.norma);
+
     return {
       norma: boeOficial?.norma || resolucion.norma,
       articulo,
-      codigoBOE:
-        (resolucion.codigoBOE && resolucion.codigoBOE !== 'BOE-A' ? resolucion.codigoBOE : undefined) ||
-        boeOficial?.codigoBOE ||
-        'BOE-A',
-      urlBOE:
-        (resolucion.urlBOE && resolucion.urlBOE !== 'https://www.boe.es' ? resolucion.urlBOE : undefined) ||
-        boeOficial?.urlBOE ||
-        'https://www.boe.es',
-      fundamento: explicacionLimpia || `Fundamentado en ${boeOficial?.norma || resolucion.norma} (www.boe.es).`,
+      codigoBOE: codigoBOEFnal,
+      urlBOE: urlFinal,
+      fundamento: explicacionLimpia || `Fundamentado en ${boeOficial?.norma || resolucion.norma}.`,
       leyesRelacionadas:
         resolucion.leyesRelacionadas.length > 0
           ? resolucion.leyesRelacionadas
@@ -2144,53 +2152,27 @@ function detectarFundamentacionLegal(
     };
   }
 
-  // 2. Si es un supuesto práctico sin cita explícita en la pregunta, consultar la norma explícita del relato del caso
-  if (textoSupuesto) {
-    const normaSupuesto = extraerNormaExplicitaDeTexto(textoSupuesto);
-    if (normaSupuesto) {
-      const boeSupuesto = resolverDatosBOEOficial(normaSupuesto.norma);
-      return {
-        norma: boeSupuesto?.norma || normaSupuesto.norma,
-        articulo,
-        codigoBOE:
-          (normaSupuesto.codigoBOE && normaSupuesto.codigoBOE !== 'BOE-A' ? normaSupuesto.codigoBOE : undefined) ||
-          boeSupuesto?.codigoBOE ||
-          'BOE-A',
-        urlBOE:
-          (normaSupuesto.urlBOE && normaSupuesto.urlBOE !== 'https://www.boe.es' ? normaSupuesto.urlBOE : undefined) ||
-          boeSupuesto?.urlBOE ||
-          'https://www.boe.es',
-        fundamento: explicacionLimpia || `Fundamentado en ${boeSupuesto?.norma || normaSupuesto.norma} (www.boe.es).`,
-        leyesRelacionadas: [boeSupuesto?.norma || normaSupuesto.norma],
-      };
-    }
-  }
-
-  // 3. Fallback temático seguro (Informática, Ofimática, etc.) priorizando Justificación -> Enunciado -> Título
-  // y enriqueciendo siempre codigoBOE/urlBOE desde el diccionario oficial del BOE si coincide con una ley conocida
-  const normaDeducida =
+  // 2. Si no hubo cita legal, comprobar exclusivamente si corresponde a un tema de Informática en fundamento o enunciado
+  const temaInfo =
     (explicacionLimpia ? deducirNormaOTemaDesdeTexto(explicacionLimpia) : null) ||
-    (enunciadoLimpio ? deducirNormaOTemaDesdeTexto(enunciadoLimpio) : null) ||
-    (tituloLimpio ? deducirNormaOTemaDesdeTexto(tituloLimpio) : null);
-  if (normaDeducida) {
-    const boeDeducido = resolverDatosBOEOficial(normaDeducida);
-    const normaFinalDeducida = boeDeducido?.norma || normaDeducida;
+    (enunciadoLimpio ? deducirNormaOTemaDesdeTexto(enunciadoLimpio) : null);
+  if (temaInfo && /^Tema\s+\d+\s*\(AGE\)/i.test(temaInfo)) {
     return {
-      norma: normaFinalDeducida,
+      norma: temaInfo,
       articulo,
-      codigoBOE: boeDeducido?.codigoBOE || 'BOE-A',
-      urlBOE: boeDeducido?.urlBOE || 'https://www.boe.es',
-      fundamento: explicacionLimpia || `Fundamentado en ${normaFinalDeducida}.`,
-      leyesRelacionadas: [normaFinalDeducida],
+      codigoBOE: '',
+      urlBOE: construirUrlBusquedaGoogleBOE(temaInfo),
+      fundamento: explicacionLimpia || `Fundamentado en ${temaInfo}.`,
+      leyesRelacionadas: [temaInfo],
     };
   }
 
   return {
-    norma: 'Legislación Oficial del Estado',
+    norma: normRes.normaMostrar,
     articulo,
-    codigoBOE: 'BOE-A',
-    urlBOE: 'https://www.boe.es',
-    fundamento: explicacionLimpia || 'Fundamentado en la normativa oficial consolidada publicada en www.boe.es.',
+    codigoBOE: normRes.codigoBOE || '',
+    urlBOE: normRes.urlBOE,
+    fundamento: explicacionLimpia || 'Fundamentado en la normativa aplicable.',
     leyesRelacionadas: [],
   };
 }

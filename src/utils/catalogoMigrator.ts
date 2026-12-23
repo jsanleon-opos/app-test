@@ -491,7 +491,7 @@ export function migrarCatalogacionExamen(examen: ExamenCompleto): ExamenCompleto
   });
 
   // Ordenar bloques por frecuencia descendente y luego orden oficial
-  const bloquesIncluidos: BloqueCatalogoId[] = Array.from(conteoBloques.entries())
+  const bloquesDetectadosPreguntas: BloqueCatalogoId[] = Array.from(conteoBloques.entries())
     .sort((a, b) => {
       if (b[1] !== a[1]) return b[1] - a[1];
       return (
@@ -501,14 +501,27 @@ export function migrarCatalogacionExamen(examen: ExamenCompleto): ExamenCompleto
     })
     .map(([b]) => b);
 
-  const bloqueDominante: BloqueCatalogoId =
-    normalizarBloqueCatalogo(examen.bloque) && bloquesIncluidos.length === 0
-      ? normalizarBloqueCatalogo(examen.bloque)!
-      : bloquesIncluidos[0] || bloquePadrePrevio || (examen.ambito === 'CAM' ? 'CAM' : 'B3');
+  const bloqueExplicito = normalizarBloqueCatalogo(examen.bloque);
+  const tieneBloqueUnicoExplicito = Boolean(
+    bloqueExplicito &&
+      Array.isArray(examen.bloquesIncluidos) &&
+      examen.bloquesIncluidos.length === 1 &&
+      normalizarBloqueCatalogo(examen.bloquesIncluidos[0]) === bloqueExplicito
+  );
 
-  if (bloquesIncluidos.length === 0) {
-    bloquesIncluidos.push(bloqueDominante);
-  }
+  const bloqueDominante: BloqueCatalogoId = tieneBloqueUnicoExplicito
+    ? bloqueExplicito!
+    : bloqueExplicito && bloquesDetectadosPreguntas.length === 0
+    ? bloqueExplicito
+    : bloquesDetectadosPreguntas[0] ||
+      bloquePadrePrevio ||
+      (examen.ambito === 'CAM' ? 'CAM' : 'B3');
+
+  const bloquesIncluidos: BloqueCatalogoId[] = tieneBloqueUnicoExplicito
+    ? [bloqueDominante]
+    : bloquesDetectadosPreguntas.length > 0
+    ? bloquesDetectadosPreguntas
+    : [bloqueDominante];
 
   // Ordenar leyes canónicas por frecuencia como ley principal descendente
   const leyesPrincipalesOrdenadas = Array.from(conteoLeyes.entries())
@@ -516,20 +529,57 @@ export function migrarCatalogacionExamen(examen: ExamenCompleto): ExamenCompleto
     .sort((a, b) => b[1] - a[1])
     .map(([code]) => code);
 
-  const leyPrincipalFinal: CodigoLeyCanonica =
-    leyesPrincipalesOrdenadas[0] ||
-    leyPadrePrevia ||
-    (conteoLeyes.has('OTRAS') ? 'OTRAS' : leyPorDefectoDeBloque(bloqueDominante));
+  // Respetar leyesCanonicas explícitas del examen (permite vincular 2 o más leyes a un mismo test sin perderlas)
+  const leyesCanonicasExplicitas: CodigoLeyCanonica[] = Array.isArray(examen.leyesCanonicas)
+    ? Array.from(
+        new Set(
+          examen.leyesCanonicas
+            .map((rawCode) => {
+              if (!rawCode || typeof rawCode !== 'string') return null;
+              const trimmed = rawCode.trim();
+              if (mapaLeyesActivo[trimmed]) return trimmed as CodigoLeyCanonica;
+              const upper = trimmed.toUpperCase();
+              if (mapaLeyesActivo[upper]) return upper as CodigoLeyCanonica;
+              return normalizarCodigoLeyDesdeTexto(trimmed, examen.ambito);
+            })
+            .filter((c): c is CodigoLeyCanonica => Boolean(c))
+        )
+      )
+    : [];
 
-  const leyesCanonicasFinal: CodigoLeyCanonica[] = Array.from(
-    new Set<CodigoLeyCanonica>([
-      ...(leyPrincipalFinal !== 'OTRAS' ? [leyPrincipalFinal] : []),
-      ...leyesPrincipalesOrdenadas,
-      ...Array.from(todasLeyesSet),
-    ])
-  );
-  if (leyesCanonicasFinal.length === 0) {
-    leyesCanonicasFinal.push(leyPrincipalFinal);
+  let leyPrincipalFinal: CodigoLeyCanonica;
+  let leyesCanonicasFinal: CodigoLeyCanonica[];
+
+  if (leyesCanonicasExplicitas.length > 0) {
+    const leyPrincipalExplicita =
+      (examen.leyPrincipal && mapaLeyesActivo[examen.leyPrincipal]
+        ? examen.leyPrincipal
+        : normalizarCodigoLeyDesdeTexto(examen.leyPrincipal, examen.ambito)) || null;
+
+    leyPrincipalFinal =
+      leyPrincipalExplicita && leyesCanonicasExplicitas.includes(leyPrincipalExplicita)
+        ? leyPrincipalExplicita
+        : leyesCanonicasExplicitas[0];
+
+    leyesCanonicasFinal = Array.from(
+      new Set<CodigoLeyCanonica>([leyPrincipalFinal, ...leyesCanonicasExplicitas])
+    );
+  } else {
+    leyPrincipalFinal =
+      leyesPrincipalesOrdenadas[0] ||
+      leyPadrePrevia ||
+      (conteoLeyes.has('OTRAS') ? 'OTRAS' : leyPorDefectoDeBloque(bloqueDominante));
+
+    leyesCanonicasFinal = Array.from(
+      new Set<CodigoLeyCanonica>([
+        ...(leyPrincipalFinal !== 'OTRAS' ? [leyPrincipalFinal] : []),
+        ...leyesPrincipalesOrdenadas,
+        ...Array.from(todasLeyesSet),
+      ])
+    );
+    if (leyesCanonicasFinal.length === 0) {
+      leyesCanonicasFinal.push(leyPrincipalFinal);
+    }
   }
 
   // Tema a nivel de examen: mantener explícito, o asignar si es monotemático
@@ -555,9 +605,49 @@ export function migrarCatalogacionExamen(examen: ExamenCompleto): ExamenCompleto
  */
 export function sincronizarCamposLegacyDesdeCatalogacion(
   examen: ExamenCompleto,
-  opciones?: { actualizarEtiquetasBOE?: boolean }
+  opciones?: {
+    actualizarEtiquetasBOE?: boolean;
+    preservarNivelExamenExplicitamente?: boolean;
+  }
 ): ExamenCompleto {
-  const migrado = migrarCatalogacionExamen(examen);
+  const migradoBase = migrarCatalogacionExamen(examen);
+
+  const bloqueExplicito = normalizarBloqueCatalogo(examen.bloque);
+  const mapaLeyesActivo = obtenerMapaLeyesActivo();
+
+  const leyesExplicitas =
+    opciones?.preservarNivelExamenExplicitamente && Array.isArray(examen.leyesCanonicas)
+      ? Array.from(
+          new Set(
+            examen.leyesCanonicas
+              .map((c) => {
+                if (!c || typeof c !== 'string') return null;
+                const t = c.trim();
+                if (mapaLeyesActivo[t]) return t as CodigoLeyCanonica;
+                const u = t.toUpperCase();
+                if (mapaLeyesActivo[u]) return u as CodigoLeyCanonica;
+                return normalizarCodigoLeyDesdeTexto(t, examen.ambito);
+              })
+              .filter((c): c is CodigoLeyCanonica => Boolean(c))
+          )
+        )
+      : null;
+
+  const migrado: ExamenCompleto = opciones?.preservarNivelExamenExplicitamente
+    ? {
+        ...migradoBase,
+        bloque: bloqueExplicito || migradoBase.bloque,
+        bloquesIncluidos: [bloqueExplicito || migradoBase.bloque || 'B3'],
+        leyPrincipal:
+          leyesExplicitas && leyesExplicitas.length > 0
+            ? leyesExplicitas[0]
+            : migradoBase.leyPrincipal,
+        leyesCanonicas:
+          leyesExplicitas && leyesExplicitas.length > 0
+            ? leyesExplicitas
+            : migradoBase.leyesCanonicas,
+      }
+    : migradoBase;
 
   const temasSet = new Set<string>(migrado.temasVinculados || []);
   if (migrado.temaId) temasSet.add(migrado.temaId);
@@ -585,7 +675,6 @@ export function sincronizarCamposLegacyDesdeCatalogacion(
 
   let leyesBOEFinal = migrado.leyesBOEAplicadas;
   if (opciones?.actualizarEtiquetasBOE) {
-    const mapaLeyesActivo = obtenerMapaLeyesActivo();
     const etiquetasDesdeCatalogo = (migrado.leyesCanonicas || [])
       .filter((c) => c !== 'OTRAS')
       .map((c) => mapaLeyesActivo[c]?.etiquetaBOE)

@@ -12,7 +12,11 @@ import {
   PreguntaFalladaConsolidada,
   registrarRespuestasEnControlFalladas,
 } from '../utils/tematicaClassifier';
-import { obtenerUrlBOEParaNorma, renderizarTextoConEnlacesBOE } from '../utils/boeUrlHelper';
+import {
+  obtenerUrlBOEParaNorma,
+  renderizarTextoConEnlacesBOE,
+  resolverNormativaRevisionPregunta,
+} from '../utils/boeUrlHelper';
 import {
   convertirRespuestasAPreguntaId,
   resolverOpcionCanonicaId,
@@ -529,6 +533,7 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
     const respEnModal =
       preguntaModalJustificacion !== null ? respuestasUsuario[preguntaModalJustificacion] : undefined;
     const opcCorrectaModal = preguntaEnModal?.opciones.find((o) => o.esCorrecta);
+    const normResModal = preguntaEnModal ? resolverNormativaRevisionPregunta(preguntaEnModal) : null;
 
     // Equivalencia oficial sobre 70 preguntas cuando está finalizado
     const pdEquivalente70 = testActivo.resultado
@@ -1343,29 +1348,37 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                           </span>
                         );
                       })()}
-                      <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 font-mono text-[11.5px] font-black">
-                        v2.8 Actualizada
-                      </span>
+                      {normResModal?.codigoBOE && (
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 font-mono text-[11.5px] font-black">
+                          {normResModal.codigoBOE}
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-[15.5px] sm:text-[17.5px] font-black text-white truncate mt-0.5">
-                      {obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo)} ·{' '}
-                      <span className="text-indigo-300">
-                        {preguntaEnModal.justificacionLegal?.articulo || 'Artículo aplicable'}
-                      </span>
+                      {normResModal?.normaMostrar || 'Normativa aplicable'}
+                      {normResModal?.articuloMostrar && (
+                        <>
+                          {' '}·{' '}
+                          <span className="text-indigo-300">
+                            {normResModal.articuloMostrar}
+                          </span>
+                        </>
+                      )}
                     </h3>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
                   <a
-                    href={obtenerUrlBOEParaNorma(
-                      obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
-                      preguntaEnModal.justificacionLegal?.articulo,
-                      preguntaEnModal.justificacionLegal?.urlBOE
-                    )}
+                    href={normResModal?.urlBOE || 'https://www.google.com/search?q=site:boe.es'}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[13.5px] font-black flex items-center gap-1.5 shadow-xs transition-all"
+                    title={
+                      normResModal?.esVerificadaBOE
+                        ? 'Abrir texto consolidado en el BOE'
+                        : `Buscar ${normResModal?.normaMostrar || 'normativa'} en boe.es`
+                    }
                   >
                     <span>Abrir en BOE</span>
                     <i className="fa-solid fa-arrow-up-right-from-square text-[11.5px]"></i>
@@ -1504,18 +1517,14 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                         <span>1. ARGUMENTACIÓN LEGAL Y FUNDAMENTACIÓN BOE</span>
                       </span>
                       <a
-                        href={obtenerUrlBOEParaNorma(
-                          obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
-                          preguntaEnModal.justificacionLegal?.articulo,
-                          preguntaEnModal.justificacionLegal?.urlBOE
-                        )}
+                        href={normResModal?.urlBOE || 'https://www.google.com/search?q=site:boe.es'}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="px-2.5 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[12.5px] font-mono font-bold flex items-center gap-1"
                       >
                         <span>
-                          {obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo)} ·{' '}
-                          {preguntaEnModal.justificacionLegal?.articulo || 'Art.'}
+                          {normResModal?.normaMostrar || 'Normativa aplicable'}
+                          {normResModal?.articuloMostrar ? ` · ${normResModal.articuloMostrar}` : ''}
                         </span>
                         <i className="fa-solid fa-arrow-up-right-from-square text-[10.5px]"></i>
                       </a>
@@ -1525,11 +1534,10 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                         preguntaEnModal.justificacionLegal?.fundamento ||
                           'Precepto oficial aplicable conforme a la literalidad de la norma publicada en el Boletín Oficial del Estado.',
                         {
-                          norma: obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
-                          articulo: preguntaEnModal.justificacionLegal?.articulo,
-                          urlBOE: preguntaEnModal.justificacionLegal?.urlBOE,
-                          textoRespaldo: preguntaEnModal.enunciado,
-                          mostrarEnlaceArticuloSiFalta: true,
+                          norma: normResModal?.normaMostrar,
+                          articulo: normResModal?.articuloMostrar,
+                          urlBOE: normResModal?.esVerificadaBOE ? normResModal.urlBOE : undefined,
+                          mostrarEnlaceArticuloSiFalta: Boolean(normResModal?.esVerificadaBOE),
                         }
                       )}
                     </p>
@@ -1571,10 +1579,9 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                         preguntaEnModal.ejemploPractico ||
                           'En la tramitación ordinaria ante el órgano competente, el funcionario auxiliar verifica el cumplimiento estricto del plazo y competencia fijados en este precepto antes de dictar o notificar la resolución.',
                         {
-                          norma: obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
-                          articulo: preguntaEnModal.justificacionLegal?.articulo,
-                          urlBOE: preguntaEnModal.justificacionLegal?.urlBOE,
-                          textoRespaldo: preguntaEnModal.enunciado,
+                          norma: normResModal?.normaMostrar,
+                          articulo: normResModal?.articuloMostrar,
+                          urlBOE: normResModal?.esVerificadaBOE ? normResModal.urlBOE : undefined,
                         }
                       )}
                     </p>
@@ -1591,10 +1598,9 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                         preguntaEnModal.analisisDistractores ||
                           'Las opciones marcadas con ✗ alteran plazos, órganos competentes o el sentido del silencio/recurso respecto a la redacción literal del artículo en el BOE.',
                         {
-                          norma: obtenerNormaEfectivaDePregunta(preguntaEnModal, testActivo),
-                          articulo: preguntaEnModal.justificacionLegal?.articulo,
-                          urlBOE: preguntaEnModal.justificacionLegal?.urlBOE,
-                          textoRespaldo: preguntaEnModal.enunciado,
+                          norma: normResModal?.normaMostrar,
+                          articulo: normResModal?.articuloMostrar,
+                          urlBOE: normResModal?.esVerificadaBOE ? normResModal.urlBOE : undefined,
                         }
                       )}
                     </p>
@@ -1608,10 +1614,9 @@ export const SeccionTestPreguntasFalladas: React.FC<SeccionTestPreguntasFalladas
                     </span>
                     <p className="text-[14.5px] font-mono font-bold text-indigo-950 dark:text-indigo-200 bg-white/90 dark:bg-slate-800/90 p-3 rounded-xl border border-indigo-100 dark:border-indigo-900">
                       {preguntaEnModal.reglaMnemotecnica ||
-                        `[CLAVE ${opcCorrectaModal?.id}] Fijar artículo y literalidad exacta de ${obtenerNormaEfectivaDePregunta(
-                          preguntaEnModal,
-                          testActivo
-                        )}.`}
+                        `[CLAVE ${opcCorrectaModal?.id}] Fijar artículo y literalidad exacta de ${
+                          normResModal?.normaMostrar || 'Normativa aplicable'
+                        }.`}
                     </p>
                   </div>
 
