@@ -1,7 +1,9 @@
 import { ExamenCompleto, ItemAlmacenDuda, PreguntaExamen, ReferenciaBOE } from '../types';
 import { resolverNormativaRevisionPregunta } from './boeUrlHelper';
-import { leerDatoPersistenteSincrono } from './idbPersistentStore';
-import { guardarEnLocalStorageSeguro } from './jsonExamHelper';
+import {
+  guardarDatoPersistenteIntegral,
+  leerDatoPersistenteSincrono,
+} from './idbPersistentStore';
 
 /**
  * Versión de la migración silenciosa de enlaces BOE.
@@ -90,7 +92,7 @@ export function guardarVersionMigracionBOE(version: number = BOE_LINKS_MIGRATION
   } catch {
     // Ignorar
   }
-  guardarEnLocalStorageSeguro(KEY_BOE_LINKS_MIGRATION_IDB, version);
+  guardarDatoPersistenteIntegral(KEY_BOE_LINKS_MIGRATION_IDB, version);
 }
 
 /**
@@ -266,7 +268,7 @@ export function sanearSesionActivaEnAlmacenamiento(): boolean {
 
     const resExamen = sanearExamenEnlacesBOE(sesion.examen as ExamenCompleto);
     if (resExamen.preguntasReparadas > 0) {
-      guardarEnLocalStorageSeguro(KEY_ACTIVE_EXAM_SESSION, {
+      guardarDatoPersistenteIntegral(KEY_ACTIVE_EXAM_SESSION, {
         ...sesion,
         examen: resExamen.examen,
       });
@@ -349,13 +351,13 @@ export function ejecutarSaneamientoIntegralBOE(params: {
 
   if (persistir) {
     if (huboCambioBanco || forzar) {
-      guardarEnLocalStorageSeguro('c1_banco_examenes', bancoActualizado);
+      guardarDatoPersistenteIntegral('c1_banco_examenes', bancoActualizado);
     }
     if (huboCambioHistorial || forzar) {
-      guardarEnLocalStorageSeguro('c1_historial_pruebas', historialActualizado);
+      guardarDatoPersistenteIntegral('c1_historial_pruebas', historialActualizado);
     }
     if (dudasReparadas > 0 || forzar) {
-      guardarEnLocalStorageSeguro('c1_almacen_dudas', dudasActualizadas);
+      guardarDatoPersistenteIntegral('c1_almacen_dudas', dudasActualizadas);
     }
     guardarVersionMigracionBOE(BOE_LINKS_MIGRATION_VERSION);
   }
